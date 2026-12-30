@@ -81,12 +81,12 @@ class MCP:
             BASE + "mcp",
             headers=self.headers,
             json=payload,
-            timeout=22,
+            timeout=65 if tool == "execute_code" else 8,
             stream=True,
             allow_redirects=False,
         ) as r:
             print(tool, r.status_code, r.headers.get("Content-Type", "").split(";")[0])
-            return parse(r, rid, tool == "delete_session")
+            return parse(r, rid, tool in ("delete_session", "list_sessions"))
 
     @contextmanager
     def session(self, parent):

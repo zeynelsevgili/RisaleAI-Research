@@ -9,7 +9,7 @@ from .auth import drive
 ROOT = "https://www.googleapis.com/"
 
 
-def save(data):
+def save(data, name=None):
     h = drive()
     config = Path(__file__).resolve().parents[1] / ".pilot-folder"
     if config.exists():
@@ -49,17 +49,20 @@ def save(data):
         or f["mimeType"] != "application/vnd.google-apps.folder"
     ):
         raise ValueError("folder")
-    name = "pilot03-" + uuid.uuid4().hex + ".json"
+    name = name or "pilot03-" + uuid.uuid4().hex + ".json"
+    mime = {"json": "application/json", "csv": "text/csv", "md": "text/markdown"}[
+        name.rsplit(".", 1)[1]
+    ]
     meta = json.dumps({"name": name, "parents": [folder]}).encode()
     b = uuid.uuid4().hex
     delim = b"--" + b.encode()
     body = (
         b"".join(
             delim
-            + b"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            + f"\r\nContent-Type: {kind}; charset=UTF-8\r\n\r\n".encode()
             + part
             + b"\r\n"
-            for part in (meta, data)
+            for kind, part in (("application/json", meta), (mime, data))
         )
         + delim
         + b"--\r\n"

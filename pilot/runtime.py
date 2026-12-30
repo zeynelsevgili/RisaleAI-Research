@@ -38,6 +38,9 @@ class Runtime:
         return {v["name"] for v in self.api("runtimes").get("runtimes", [])}
 
     def cu(self):
+        return self.usage()[0]
+
+    def usage(self):
         h = {k: v for k, v in self.h.items() if k.lower() == "authorization"}
         h.update(
             {
@@ -53,10 +56,19 @@ class Runtime:
         )
         r.raise_for_status()
 
-        return json.loads(r.text.removeprefix(")]}'"))["currentBalance"]
+        data = json.loads(r.text.removeprefix(")]}'"))
+        return float(data["currentBalance"]), float(data["consumptionRateHourly"])
+
+    def cpu(self):
+        return self._allocate("NONE")
+
+    def t4(self):
+        return self._allocate("T4")
 
     @contextmanager
-    def cpu(self):
+    def _allocate(self, accelerator):
+        if accelerator not in ("T4", "NONE"):
+            raise ValueError("unsupported accelerator")
         old = self.listing()
         print("initial", len(old))
         spec = next(
@@ -65,8 +77,8 @@ class Runtime:
             if v.get("eligible")
             and v["key"]
             == {
-                "variant": "VARIANT_CPU",
-                "accelerator": "NONE",
+                "variant": "VARIANT_GPU" if accelerator == "T4" else "VARIANT_CPU",
+                "accelerator": accelerator,
                 "shape": "SHAPE_STANDARD",
             }
         )
@@ -75,7 +87,7 @@ class Runtime:
         if name in old:
             raise RuntimeError("collision")
         self.before = self.cu()
-        start = time.monotonic()
+        self.start = start = time.monotonic()
         previous = signal.signal(signal.SIGALRM, stop)
         own = True
         try:
@@ -121,6 +133,8 @@ class Runtime:
                 self.api(name, "DELETE", params={"allowMissing": "true"})
                 now = self.listing()
                 if name not in now:
+                    self.remaining = len(now)
+                    self.elapsed = time.monotonic() - start
                     print(
                         "closed, remaining",
                         len(now),
