@@ -48,7 +48,7 @@ class Jupyter:
             method,
             self.root + path,
             headers={"X-Colab-Runtime-Proxy-Token": self.token},
-            timeout=9,
+            timeout=kw.pop("timeout", 9),
             allow_redirects=False,
             **kw,
         )

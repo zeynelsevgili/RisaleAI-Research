@@ -261,9 +261,17 @@ def transcribe(path, key):
 
 
 def audio(lang):
-    return (
-        np.fromfile("/content/" + lang + ".pcm", dtype="<i2").astype(np.float32) / 32768
+    data = b"".join(
+        p.read_bytes() for p in sorted(Path("/content").glob(lang + ".*.part"))
     )
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "pipe:1"],
+        input=data,
+        capture_output=True,
+        check=True,
+    ).stdout
+    check(hashlib.sha256(raw).hexdigest() == job["hashes"][lang], "audio integrity")
+    return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
 
 
 def ctc(path, lang):

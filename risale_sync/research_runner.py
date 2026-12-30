@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import time
+import subprocess
 from datetime import datetime
 
 from baslat import HERE, encoded, require
@@ -105,6 +106,7 @@ def run(store, commit):
     require(cutoff >= 90, "headroom")
     pcm = speech()
     data = request()
+    data["hashes"] = {k: hashlib.sha256(v).hexdigest() for k, v in pcm.items()}
     kernel = (HERE / "research_kernel.py").read_bytes()
     compile(kernel, "research_kernel.py", "exec")
     store.write(
@@ -149,7 +151,30 @@ def run(store, commit):
             upload(j, "research_kernel.py", kernel)
             upload(j, "request.json", json.dumps(data, ensure_ascii=False).encode())
             for lang, b in pcm.items():
-                upload(j, lang + ".pcm", b)
+                flac = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-f",
+                        "s16le",
+                        "-ar",
+                        "16000",
+                        "-ac",
+                        "1",
+                        "-i",
+                        "pipe:0",
+                        "-f",
+                        "flac",
+                        "pipe:1",
+                    ],
+                    input=b,
+                    capture_output=True,
+                    check=True,
+                ).stdout
+                for idx in range(0, len(flac), 49152):
+                    upload(j, f"{lang}.{idx:06d}.part", flac[idx : idx + 49152])
+                monitor()
             client = MCP(rt.h)
             with client.session(name) as sess:
                 ack = client.execute(
@@ -172,7 +197,7 @@ print('STARTED')""",
                     if not any(x["name"] == "progress.json" for x in res["content"]):
                         require(time.monotonic() - start < 110, "startup")
                         continue
-                    payload = j.download("progress")
+                    payload = j.req("/files/content/progress.json", timeout=45).content
                     result = json.loads(payload)
                     fingerprint = digest(
                         [result.get("active"), list(result["jobs"]), result["complete"]]
