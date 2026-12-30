@@ -115,3 +115,39 @@ class Research(TestCase):
         self.assertIsNone(rows["T01"]["correct"])
         self.assertEqual(len(compare(proof["T01"])), 4)
         self.assertTrue(proof["M01"])
+
+    def test_budget_mapping(self):
+        from research_sources import budget_matches
+        from suite_catalog import ID
+
+        c = {
+            "cu_limit_total": 2,
+            "runtime_seconds_total": 90,
+            "expires_at_utc": "2050-01-01T00:00:00Z",
+            "accelerators": ["T4"],
+        }
+        doc = {
+            "campaignId": ID,
+            "budget": {
+                "cuLimitTotal": 2,
+                "runtimeSecondsTotal": 90,
+                "expiresAtUtc": c["expires_at_utc"],
+                "maxConcurrentGpu": 1,
+                "accelerators": ["T4"],
+            },
+        }
+        self.assertTrue(budget_matches(doc, c))
+        doc["budget"]["cu_limit_total"] = 3
+        self.assertFalse(budget_matches(doc, c))
+
+    def test_retry_limits(self):
+        from unittest.mock import Mock
+
+        import requests
+
+        from research_runner import read_retry
+
+        fetch = Mock(side_effect=requests.Timeout)
+        with patch("research_runner.time.sleep"), self.assertRaises(requests.Timeout):
+            read_retry(fetch)
+        self.assertEqual(fetch.call_count, 3)

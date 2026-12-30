@@ -62,7 +62,29 @@ def approved_hashes(doc, filename):
             yield from approved_hashes(v, filename)
 
 
-def inspect(store, overlay=None):
+def budget_matches(doc, control):
+    # A match is informational. Only the external directive can grant a budget.
+    if not isinstance(doc, dict) or doc.get("campaign_id", doc.get("campaignId")) != ID:
+        return False
+    body = doc.get("budget", doc)
+    if not isinstance(body, dict):
+        return False
+    fields = [
+        ("cu_limit_total", "cuLimitTotal"),
+        ("runtime_seconds_total", "runtimeSecondsTotal"),
+        ("expires_at_utc", "expiresAtUtc"),
+    ]
+    for key, alias in fields:
+        values = [body[k] for k in (key, alias) if k in body]
+        if not values or any(type(v) is bool or v != control[key] for v in values):
+            return False
+    return (
+        body.get("accelerators") == control["accelerators"]
+        and body.get("max_concurrent_gpu", body.get("maxConcurrentGpu")) == 1
+    )
+
+
+def inspect(store, overlay=None, control=None):
     names = {
         "COMMON": "RisaleAI_Colab_Ortak_Veriler.zip",
         "TEXT": "RisaleAI_Colab_Metin.zip",
@@ -108,6 +130,8 @@ def inspect(store, overlay=None):
     require(hashlib.sha256(data).hexdigest() == os.environ["RS_SHA"], "approval digest")
     doc = json.loads(data.decode("utf-8-sig"))
     records["APPROVAL"]["hash_verified"] = True
+    if control:
+        records["APPROVAL"]["budget_matches"] = budget_matches(doc, control)
 
     for key, filename in names.items():
         if key not in meta or "INPUT" not in meta:

@@ -179,7 +179,7 @@ def publish(store, commit, write):
         state[key.lower()] = sum(r["status"] == key for r in rows.values())
     if not write:
         return state
-    sources = inspect(store)
+    sources = inspect(store, control=c)
     specs = request()["models"]
     rates = {x["peak_rate"] for x in history if x["peak_rate"]}
     for key, row in rows.items():

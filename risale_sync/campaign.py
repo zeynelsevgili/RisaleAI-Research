@@ -373,7 +373,7 @@ def main():
 
     require(
         git("branch", "--show-current") == "sync/01-otonom"
-        and not git("status", "--porcelain", "--", ".", "../pilot/auth.py"),
+        and not git("status", "--porcelain", "--", ".", "../pilot"),
         "branch",
     )
     with lock(Path(tempfile.gettempdir()) / ("sync-init-" + str(os.getuid()))):
@@ -382,12 +382,13 @@ def main():
             if a.cmd in ("pause", "resume", "stop"):
                 return {"status": check_control(store, a.cmd)["stop"]}
             cfg = check_control(store, "status")
-            require(not cfg["stop"] and not cfg["pause"], "stopped")
-            if a.cmd == "tick":
-                return calculate(store, None, None, git("rev-parse", "HEAD"), a.mode)
             from research_report import publish
 
-            return publish(store, git("rev-parse", "HEAD"), a.cmd == "report")
+            commit = git("rev-parse", "HEAD")
+            if a.cmd == "tick":
+                require(not cfg["stop"] and not cfg["pause"], "stopped")
+                calculate(store, None, None, commit, a.mode)
+            return publish(store, commit, a.cmd in ("tick", "report"))
         return execute(Store(a.cmd == "tick"), a.cmd, git("rev-parse", "HEAD"))
 
 
