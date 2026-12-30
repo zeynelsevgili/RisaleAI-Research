@@ -6,7 +6,7 @@ import json
 import re
 import stat
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
@@ -21,6 +21,18 @@ def eligibility(row, kind, today):
         fields += ["reader", "audio_source"]
     if any(not isinstance(row.get(k), str) or not row[k].strip() for k in fields):
         return "WAIT_RIGHTS_METADATA"
+    if (
+        row.get("personalLocalUseOnly") is True
+        or row.get("cloudTransferAllowed") is False
+    ):
+        return (
+            "LOCAL_ONLY"
+            if row.get("authorized") is True
+            and (row.get("permissions") or {}).get("local") is True
+            else "WAIT_RIGHTS_LOCAL"
+        )
+    if kind == "audio" and row.get("download_authorized") is False:
+        return "WAIT_RIGHTS_DOWNLOAD"
     flags = row.get("permissions")
     if not isinstance(flags, dict) or any(
         type(flags.get(k)) is not bool for k in SCOPES
@@ -84,23 +96,113 @@ def inspect_row(z, prefix, row, kind, today):
     return eligibility(row, actual, today)
 
 
+def access_metadata(z):
+    access = {}
+    for item in z.infolist():
+        if not item.filename.endswith(("metadata/access.json", "metadata/books.json")):
+            continue
+        if item.file_size > LIMIT:
+            raise ValueError("metadata")
+        doc = json.loads(z.read(item))
+        if not isinstance(doc, dict):
+            raise TypeError("schema")
+        for k in (
+            "cloudTransferAllowed",
+            "personalLocalUseOnly",
+            "cloud_authorized",
+            "download_authorized",
+        ):
+            if doc.get(k) is (k == "personalLocalUseOnly"):
+                access.setdefault("*", {})[k] = doc[k]
+        for category in ("books", "audio", "records"):
+            group = doc.get(category, {})
+            entries = (
+                group.items()
+                if isinstance(group, dict)
+                else ((r.get("audio_id") or r.get("book_id"), r) for r in group)
+            )
+            for key, r in entries:
+                if not key or not isinstance(r, dict):
+                    raise ValueError("identity")
+                previous = access.setdefault(str(key), {})
+                for field, value in r.items():
+                    field = {"editionId": "edition_id", "lang": "language"}.get(
+                        field, field
+                    )
+                    if field in previous and previous[field] != value:
+                        raise ValueError("conflict")
+                    previous[field] = value
+    return access
+
+
+def enrich(row, metadata):
+    if not isinstance(row, dict):
+        return row
+    keys = [row.get("book_id"), row.get("audio_id")]
+    if (
+        not any(keys)
+        and isinstance(row.get("path"), str)
+        and row["path"].startswith("corpus/")
+    ):
+        keys.append(PurePosixPath(row["path"]).name.removesuffix(".jsonl.gz"))
+    merged = dict(row)
+    for key in keys:
+        if not key:
+            continue
+        for field, value in metadata.get(str(key), {}).items():
+            if field in ("path", "bytes", "sha256", "url"):
+                continue
+            if field in merged and merged[field] != value:
+                if field in ("edition_id", "language"):
+                    return {}
+                if field in (
+                    "cloudTransferAllowed",
+                    "authorized",
+                    "cloud_authorized",
+                    "download_authorized",
+                ):
+                    value = False
+                elif field == "personalLocalUseOnly":
+                    value = True
+                elif field == "permissions":
+                    value = {}
+                else:
+                    continue
+            merged[field] = value
+    return {**merged, **metadata.get("*", {})}
+
+
 def scan(path, kind):
     counts = Counter()
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     try:
         with ZipFile(path) as z:
             items = z.infolist()
             if (
                 len(items) > 100000
+                or sum(i.file_size for i in items) > 8 * 2**30
                 or len(items) != len(z.NameToInfo)
                 or any(
                     not valid_path(x.filename)
                     or x.flag_bits & 1
+                    or x.file_size > max(1, x.compress_size) * 250
                     or stat.S_ISLNK(x.external_attr >> 16)
                     for x in items
                 )
             ):
                 return {"BROKEN_ARCHIVE": 1}
+            if kind == "android":
+                return {
+                    "WAIT_REVIEW_CONTRACT": sum(
+                        PurePosixPath(x.filename).name
+                        in ("contract.json", "schema.json", "manifest.json")
+                        for x in items
+                    ),
+                    "UNEXECUTED_VALIDATORS": sum(
+                        x.filename.endswith(".py") for x in items
+                    ),
+                }
+            metadata = access_metadata(z)
             candidates = [
                 x
                 for x in items
@@ -128,7 +230,8 @@ def scan(path, kind):
                 if not isinstance(records, list) or not records:
                     counts["BROKEN_MANIFEST"] += 1
                     continue
-                for row in records:
+                for original in records:
+                    row = enrich(original, metadata)
                     if (
                         isinstance(row, dict)
                         and "path" not in row
@@ -148,6 +251,7 @@ def scan(path, kind):
         ValueError,
         RuntimeError,
         RecursionError,
+        AttributeError,
     ):
         return {"BROKEN_ARCHIVE": 1}
     return dict(counts)
@@ -188,5 +292,14 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for k in KINDS:
         p.add_argument("--" + k, type=Path, required=True)
+    p.add_argument("--android", type=Path)
     args = p.parse_args()
-    print(json.dumps({k: scan(getattr(args, k), k) for k in KINDS}, indent=2))
+    print(
+        json.dumps(
+            {
+                k: scan(getattr(args, k), k)
+                for k in KINDS + (("android",) if args.android else ())
+            },
+            indent=2,
+        )
+    )

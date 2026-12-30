@@ -74,3 +74,26 @@ python -B preflight.py --common /yerel/RisaleAI_Colab_Ortak_Veriler.zip \
 manifest.json içindeki files kayıtları ve audio.jsonl satırları okunur. path manifestoya göre yereldir. bytes ve sha256 arşiv içindeki dosyadan denetlenir. publication, edition_id, section, language, basis ve ISO tarihli expires zorunludur. Ses için reader ve audio_source gerekir. permissions altında local, cloud, download, derivatives, training ve redistribution ayrı mantıksal alanlardır. authorized ve cloud_authorized kaynak bayrakları korunur. URL içeren dış sesler indirilmez. Eksik veya farklı şema incelemeye bırakılır.
 
 READY_FOR_REVIEW yalnızca yerel ön kontrolü geçen kayıt sayısıdır. İzin dayanağı ve özetin güvenilirliği ayrıca doğrulanır. gate fonksiyonu bağımsız kampanya onayı, kaynak uygunluğu, açık hızlandırıcı seçimi, tek işçi ve pozitif süre ile CU sınırlarını inceler. Hiçbir sonucu otomatik tahsis başlatmaz.
+
+## 22 yapılandırmalı araştırma kampanyası
+
+`risale-sync-suite-v1` eski dört aşamalı kontrolden ayrıdır. Depo kökünü ve bu klasörün requirements.txt dosyasını aynı Python 3.12 ortamında kullanın. Yerel testler için DejaVu Sans ve pdftotext, pencere çözümü için FFmpeg gerekir. Bu klasörde:
+
+```sh
+python -B -m unittest discover
+python -B campaign.py self-test
+python -B campaign.py plan
+python -B campaign.py tick --drive
+python -B campaign.py status --drive
+python -B campaign.py report --drive
+```
+
+Drive komutlarında pilot kimliği ile hedefi özel işlem ortamında doğrulayın. SUITE_PIN önceden doğrulanmış hedef özetidir. Genel depoya veya günlüklere koymayın. Hedef için RISALE_SYNC_EMAIL ve RISALE_SYNC_FOLDER yoksa hesap ve yerel klasör kaydı, son seçenek olarak tek özel klasör kullanılır. Hedef özeti ve sahiplik uyuşmadan yazma yapılmaz. Özel erişim bağlantısı paylaşımı değiştirmez.
+
+`pause`, `resume` ve `stop` komutları --drive ile sıralı kontrol kayıtları ekler. stop kalıcıdır. İşçi tek süreç kilidi kullanır. Dağıtık kilit yoktur. Ayrı makinelerden eşzamanlı yazma yapmayın. Zamanlayıcı kurulmaz. Durum ve rapor komutları model çalıştırmaz. Belirsiz yazmada tekrar göndermeden önce kayıt yeniden okunur. Aynı adla farklı sürüm bulunursa işlem incelemeye ayrılır.
+
+suite_catalog.closed() şema 1 için kapalı örnektir. validate() alanları ve gate() bağımsız yetki koşullarını denetler. Bu dağıtım yalnız sentetik akış içindir. Sıradan Drive denetim dosyaları yeni hak sağlamaz. Erişilebilir gerçek kayıt, model lisansı ve sürümü, bağımsız kullanıcı onayı, dağıtık tek işçi ve toplam bütçe doğrulanmadan gerçek yürütme yoktur. Kampanya Colab tahsisi yapmaz. Gerçek cihaz, APK ve yayın kapsam dışıdır.
+
+T01–T08 için zincir ve gruplu akış ayrı yönlerde çalışır. Önceki jobs.collect_predictions yalnız bire bir bağları ters yönde kopyaladığı için yeni değerlendirmede kullanılmaz. A01–A08 yerel yapay kare skorları ve sözcük zamanlarıyla sınanır. M01–M06 aynı sürümlerdeki bağlantıları kullanır. Örnek kodlayıcı model ağırlığı içermez. Eski pilot sonuçları etiket değildir. Bağımsız kalite ölçülene kadar sonuçlar aday kalır.
+
+Durum indeksinde raporların ve deney sürümünün özetleri bulunur. 03 alanında her yöntem ailesinin değişmez çıktısı tutulur. Kontrol sırasında rapor ve çıktı özetleri doğrulanır. Kayıp raporu aynı sürümle yeniden oluşturmak için report kullanın. Onay dizinine yazılmaz. Yerel ZIP denetiminde isteğe bağlı --android sözleşme envanteri çıkarır, arşiv kodunu çalıştırmaz.
