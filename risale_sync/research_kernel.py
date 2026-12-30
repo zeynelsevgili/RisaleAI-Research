@@ -277,7 +277,8 @@ def audio(lang):
 def ctc(path, lang):
     import whisperx
 
-    src = output_state["jobs"]["A03"]["tracks"][lang]
+    src = (job.get("previous") or output_state["jobs"]["A03"]["tracks"])[lang]
+    src["links"] = {int(k): v for k, v in src["links"].items()}
     pcm = audio(lang)
     links = sorted(map(int, src["links"]))
     check(len(links) >= 2, "anchors")
@@ -350,6 +351,35 @@ def install(pkg, modules):
         )
 
 
+def cublas():
+    import ctypes
+
+    try:
+        ctypes.CDLL("libcublas.so.12")
+    except OSError:
+        root = Path("/content/cu12")
+        lib = root / "nvidia/cublas/lib"
+        if not lib.exists():
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-deps",
+                    "--retries",
+                    "2",
+                    "--target",
+                    str(root),
+                    "nvidia-cublas-cu12==12.8.4.1",
+                ],
+                check=True,
+                timeout=150,
+            )
+        for name in ("libcublasLt.so.12", "libcublas.so.12"):
+            ctypes.CDLL(str(lib / name), mode=ctypes.RTLD_GLOBAL)
+
+
 def execute():
     global torch
     import torch
@@ -381,6 +411,7 @@ def execute():
             info["download_s"] = time.monotonic() - t
             stage = "dependencies"
             if key.startswith("A"):
+                cublas()
                 install(["faster-whisper==1.2.1"], ["faster_whisper"])
             if key.startswith("C"):
                 install(["--no-deps", "whisperx==3.7.4"], ["whisperx"])
@@ -409,6 +440,28 @@ def execute():
                 status="BLOCKED",
                 stage=stage,
                 error=type(exc).__name__,
+                reason=next(
+                    (
+                        x
+                        for x in (
+                            "license",
+                            "libcublas",
+                            "libcudnn",
+                            "anchors",
+                            "punkt",
+                            "torchcodec",
+                            "torchaudio",
+                            "pyannote",
+                            "interpolate",
+                            "hash",
+                            "transformers",
+                            "nltk",
+                            "memory",
+                        )
+                        if x in str(exc)
+                    ),
+                    None,
+                ),
                 http=getattr(getattr(exc, "response", None), "status_code", None),
                 line=next(
                     (

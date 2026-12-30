@@ -11,7 +11,7 @@ from datetime import datetime
 
 from baslat import HERE, encoded, require
 from research_input import TEXT, speech
-from research_ledger import acquire, balance, current
+from research_ledger import acquire, balance, current, recover, pack
 from suite_catalog import CTC, catalog, closed, digest, gate
 
 sys.path.insert(0, str(HERE.parent))
@@ -88,6 +88,22 @@ def run(store, commit):
         and generation == int(os.environ["RS_GENERATION"]),
         "untrusted run",
     )
+    jobs, attempts = recover(store)
+    data = request()
+    for k, spec in list(data["models"].items()):
+        old = jobs.get(k, {})
+        if (
+            old.get("status") == "DONE"
+            or attempts.get(k, 0) >= 3
+            or old.get("reason") == "license"
+        ):
+            del data["models"][k]
+        elif old.get("revision"):
+            spec["revision"] = old["revision"]
+    if not data["models"]:
+        return "NO_PENDING_MODELS"
+    if jobs.get("A03", {}).get("tracks"):
+        data["previous"] = jobs["A03"]["tracks"]
     rt = Runtime(colab())
     require(not rt.listing(), "active runtime")
     before, rate = rt.usage()
@@ -105,7 +121,7 @@ def run(store, commit):
     )
     require(cutoff >= 90, "headroom")
     pcm = speech()
-    data = request()
+
     data["hashes"] = {k: hashlib.sha256(v).hexdigest() for k, v in pcm.items()}
     kernel = (HERE / "research_kernel.py").read_bytes()
     compile(kernel, "research_kernel.py", "exec")
@@ -122,7 +138,7 @@ def run(store, commit):
             )
         ),
     )
-    marker, key = acquire(store, commit, c)
+    marker, key = acquire(store, commit, c, generation)
     start = time.monotonic()
     rate = 0
     charged = 0
@@ -211,7 +227,7 @@ print('STARTED')""",
                             observed=charged,
                             data=result,
                         )
-                        store.write("03", f"{key}-part-{seq:04}.json", encoded(packet))
+                        store.write("03", f"{key}-part-{seq:04}.json", pack(packet))
                         recent = time.monotonic()
                         previous = fingerprint
                         print(
@@ -226,6 +242,7 @@ print('STARTED')""",
                                     x.get("error"),
                                     x.get("http"),
                                     x.get("line"),
+                                    x.get("reason"),
                                 )
                                 for k, x in result["jobs"].items()
                             ],
@@ -233,7 +250,7 @@ print('STARTED')""",
                         )
                     if result["complete"]:
                         break
-                store.write("03", key + "-result.json", encoded(result))
+                store.write("03", key + "-result.json", pack(result))
             require(
                 not client.call("list_sessions", parent=name).get("sessions"),
                 "MCP sessions",

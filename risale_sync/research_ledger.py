@@ -121,9 +121,10 @@ def balance(store):
     raise ValueError("slot limit")
 
 
-def acquire(store, revision, config):
+def acquire(store, revision, config, expected):
     validate(config)
     generation, cost, seconds, history = balance(store)
+    require(generation == expected, "stale generation")
     require(store.read("03", "research-lock-proof.json"), "lock unverified")
     slots = read_json(store, "research-slots-v1.json")
     token = uuid.uuid4().hex
@@ -138,3 +139,39 @@ def acquire(store, revision, config):
     )
     require(claim(store, slots["ids"][generation], key + ".json", marker), "busy")
     return marker, key
+
+
+def pack(data):
+    import base64, zlib
+
+    return encoded(
+        dict(
+            zlib=base64.b64encode(
+                zlib.compress(
+                    json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+                )
+            ).decode()
+        )
+    )
+
+
+def recover(store):
+    import re, base64, zlib
+
+    latest = {}
+    for item in store.listing(store.dirs["03"]):
+        name = item["name"]
+        if re.fullmatch(r"research-\d{3}-(?:part-\d{4}|result)\.json", name):
+            key = name[:12]
+            latest[key] = max(latest.get(key, ""), name)
+    jobs = {}
+    attempts = {}
+    for name in sorted(latest.values()):
+        raw = read_json(store, name)
+        if "zlib" in raw:
+            raw = json.loads(zlib.decompress(base64.b64decode(raw["zlib"])))
+        for key, value in raw.get("data", raw)["jobs"].items():
+            attempts[key] = attempts.get(key, 0) + 1
+            if jobs.get(key, {}).get("status") != "DONE":
+                jobs[key] = value
+    return jobs, attempts
