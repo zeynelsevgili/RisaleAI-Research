@@ -163,11 +163,11 @@ def embed(path, params):
             x = (output.last_hidden_state * mask).sum(1) / mask.sum(1)
         vectors = torch.nn.functional.normalize(x.float(), dim=-1).cpu().numpy()
     check(np.isfinite(vectors).all(), "nonfinite")
-    return dict(
-        vectors=vectors.round(7).tolist(),
-        shape=list(vectors.shape),
-        device=str(model.device),
-    )
+    return {
+        "vectors": vectors.round(7).tolist(),
+        "shape": list(vectors.shape),
+        "device": str(model.device),
+    }
 
 
 def transcribe(path, key):
@@ -190,7 +190,7 @@ def transcribe(path, key):
             beam_size=2,
             condition_on_previous_text=False,
             vad_filter=True,
-            vad_parameters=dict(min_silence_duration_ms=650, speech_pad_ms=180),
+            vad_parameters={"min_silence_duration_ms": 650, "speech_pad_ms": 180},
         )
         norm = lambda w: re.sub(r"[^\w]", "", w.casefold())
         heard = [
@@ -211,13 +211,13 @@ def transcribe(path, key):
         ).get_matching_blocks():
             for i in range(n):
                 links[a + i] = b + i
-        track = dict(
-            asr=heard,
-            links=links,
-            dtw=[],
-            rate=model.tokens_per_second,
-            mels=model.feature_extractor.mel_filters.shape[0],
-        )
+        track = {
+            "asr": heard,
+            "links": links,
+            "dtw": [],
+            "rate": model.tokens_per_second,
+            "mels": model.feature_extractor.mel_filters.shape[0],
+        }
         tracks[lang] = track
         if len(links) < 2:
             continue
@@ -255,9 +255,9 @@ def transcribe(path, key):
                             float(np.mean(alignment.text_token_probs[a:b])),
                         ]
                     )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - redact remote failures independently
             track["dtw_error"] = type(exc).__name__
-    return dict(tracks=tracks, device=model.model.device)
+    return {"tracks": tracks, "device": model.model.device}
 
 
 def audio(lang):
@@ -310,12 +310,12 @@ def ctc(path, lang):
                 (src["asr"][src["links"][max(region)]][2] + 180) / 1000,
             )
         result = whisperx.align(
-            [dict(start=lo, end=hi, text=text)],
+            [{"start": lo, "end": hi, "text": text}],
             model,
             meta,
             pcm,
             "cuda",
-            interpolate_method="ignore",
+            interpolate_method="nearest",
             return_char_alignments=True,
         )
         results[kind] = [
@@ -323,7 +323,7 @@ def ctc(path, lang):
             for i, w in enumerate(result["word_segments"])
             if "start" in w and "end" in w and w["end"] > w["start"]
         ]
-    return dict(ctc=results, device="cuda")
+    return {"ctc": results, "device": "cuda"}
 
 
 def report():
@@ -435,7 +435,7 @@ def execute():
                 peak_mib=torch.cuda.max_memory_allocated() / 2**20,
                 status="DONE",
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - redact remote failures independently
             info.update(
                 status="BLOCKED",
                 stage=stage,
@@ -484,9 +484,9 @@ def execute():
 if __name__ == "__main__":
     os.environ.update(HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false")
     job = json.loads(Path("request.json").read_bytes())
-    output_state = dict(jobs={}, complete=False)
+    output_state = {"jobs": {}, "complete": False}
     try:
         execute()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - redact remote failures independently
         output_state.update(fatal=type(exc).__name__, complete=True)
         report()

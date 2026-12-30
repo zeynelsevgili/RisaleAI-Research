@@ -1,10 +1,15 @@
 """Bounded private archive inventory. Archive scripts and flags are evidence, never commands."""
 
-import hashlib, json, os, re, tempfile
-from pathlib import Path
+import hashlib
+import json
+import os
+import tempfile
 from datetime import date
+from pathlib import Path
 from zipfile import ZipFile
+
 import requests
+
 from baslat import require
 from drive_hazirla import BASE, valid_id
 from preflight import scan
@@ -41,19 +46,23 @@ def eligible(decisions, operations):
     )
 
 
-def hashes(obj):
-    if isinstance(obj, list):
-        for x in obj:
-            yield from hashes(x)
-    elif isinstance(obj, dict):
-        for k, v in obj.items():
-            if type(v) is str and re.fullmatch("[a-fA-F0-9]{64}", v):
-                yield k, v.lower()
-            else:
-                yield from hashes(v)
+def approved_hashes(doc, filename):
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            if k == filename:
+                if isinstance(v, str):
+                    yield v.lower()
+                elif isinstance(v, dict):
+                    yield str(v.get("sha256", "")).lower()
+            if v == filename and isinstance(doc.get("sha256"), str):
+                yield doc["sha256"].lower()
+            yield from approved_hashes(v, filename)
+    elif isinstance(doc, list):
+        for v in doc:
+            yield from approved_hashes(v, filename)
 
 
-def inspect(store):
+def inspect(store, overlay=None):
     names = {
         "COMMON": "RisaleAI_Colab_Ortak_Veriler.zip",
         "TEXT": "RisaleAI_Colab_Metin.zip",
@@ -99,12 +108,12 @@ def inspect(store):
     require(hashlib.sha256(data).hexdigest() == os.environ["RS_SHA"], "approval digest")
     doc = json.loads(data.decode("utf-8-sig"))
     records["APPROVAL"]["hash_verified"] = True
-    allowed = {v for k, v in hashes(doc)}
-    for key in names:
+
+    for key, filename in names.items():
         if key not in meta or "INPUT" not in meta:
             continue
         expected = meta[key].get("sha256Checksum")
-        if expected not in allowed:
+        if expected not in set(approved_hashes(doc, filename)):
             records[key]["status"] = "MISSING_APPROVED_DIGEST"
             continue
         try:
@@ -131,7 +140,7 @@ def inspect(store):
                     and path.stat().st_size == int(meta[key]["size"]),
                     "archive",
                 )
-                records[key]["counts"] = scan(path, key.lower())
+                records[key]["counts"] = scan(path, key.lower(), overlay or {})
                 with ZipFile(path) as z:
                     records[key]["scripts"] = [
                         Path(n).name

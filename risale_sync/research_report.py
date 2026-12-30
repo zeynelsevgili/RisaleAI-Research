@@ -1,0 +1,242 @@
+"""Private versioned reports from verified inference records."""
+
+import csv
+import io
+from datetime import UTC, datetime
+
+from baslat import encoded
+from research_ledger import balance, current, recover
+from research_results import compare, evaluate
+from research_runner import Runtime, colab, directive, request
+from research_sources import inspect
+from suite_catalog import ID, digest
+
+
+def table(records, keys):
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=keys, extrasaction="ignore")
+    writer.writeheader()
+    for row in records:
+        writer.writerow({k: "ÖLÇÜLMEDİ" if v is None else v for k, v in row.items()})
+    return stream.getvalue().encode("utf-8-sig")
+
+
+def pdf(state, rows, sources):
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen.canvas import Canvas
+
+    for font, suffix in (("body", ""), ("heavy", "-Bold")):
+        pdfmetrics.registerFont(
+            TTFont(
+                font, "/usr/share/fonts/truetype/dejavu/DejaVuSans" + suffix + ".ttf"
+            )
+        )
+    buf = io.BytesIO()
+    page = Canvas(buf, pagesize=(595, 842), invariant=True)
+    page.setTitle("RisaleAI | Bağımsız çıkarım sonuçları")
+
+    def line(y, text, x=36, size=10, bold=False, color="#183248"):
+        page.setFillColor(color)
+        page.setFont("heavy" if bold else "body", size)
+        page.drawString(x, y, str(text))
+
+    def header(n, title):
+        line(
+            797,
+            "RİSALEAI   /   ARAŞTIRMA                                     "
+            + state["checked"]
+            + "     •     "
+            + str(n)
+            + " / 2",
+            size=9,
+            bold=True,
+            color="#08756D",
+        )
+        line(747, title, size=22, bold=True)
+
+    header(1, "Bağımsız model denemeleri")
+    line(
+        707,
+        f"{state['done']} tamamlandı    •    {state['partial']} kısmi    •    {state['blocked']} bekliyor",
+        size=14,
+        bold=True,
+    )
+    line(
+        674,
+        "12 bağımsız cümle ve eSpeak ile üretilen üç kayıt kullanıldı (TR, EN, DE).",
+    )
+    line(
+        654,
+        "Külliyat üzerinde tamamlanan deney sayısı 0. İnsan referanslı başarı ölçülmedi.",
+    )
+    line(610, "Kaynak denetimi", size=15, bold=True)
+    for i, (key, val) in enumerate(sources.items()):
+        line(
+            582 - i * 19,
+            key + "     HTTP " + str(val["http"]) + "   " + val.get("status", ""),
+        )
+    line(436, "404 yanıtı dosyanın yokluğunu veya hak sahibinin reddini kanıtlamaz.")
+    line(
+        417,
+        "Paket kapsamı ve resmî kullanım koşulları doğrulanamadı. İzin durumu UNKNOWN.",
+    )
+    line(375, "T4 kullanımı ve sınırlar", size=15, bold=True)
+    for i, text in enumerate(
+        [
+            f"Onay {state['approved']} CU    •    Kullanılabilir {state['available']:.5f} CU",
+            f"Gözlenen bakiye farkı {state['observed']:.5f} CU    •    Ayrılan {state['reserved']:.5f} CU",
+            "Ayrılan tutar, her oturumda hız × süre ile görülen düşüşün büyük olanıdır.",
+            "Kesin fatura tutarı ölçülmedi. Model süreleri ortak yükleme giderini içermez.",
+            f"Süre {state['seconds']:.2f} / {state['limit']} sn    •    Son tarih {state['expiry']}",
+            f"Doğrulanan kapanış {state['closed']}    •    Açık ortam {state['open']}",
+            "Bağımsız zamanlayıcı yok. Kayıtlar sonraki yetkili çağrıda okunur.",
+            "Android doğrulaması ve diğer diller bekliyor.",
+            "Kod " + state["commit"][:12] + "    •    " + ID,
+        ]
+    ):
+        line(344 - i * 25, text)
+    page.showPage()
+    header(2, "22 yöntemin çıktıları")
+    xs = [36, 76, 223, 306, 359, 419, 485]
+
+    def row(y, vals, bold=False):
+        for x, v in zip(xs, vals):
+            line(y, v, x, 8.5, bold)
+
+    row(
+        708, ["Kod", "Yöntem", "Durum", "Çıktı", "Kapsam", "GPU sn", "CU tahmini"], True
+    )
+    for i, r in enumerate(rows.values()):
+        y = 683 - i * 24
+        if i % 2 == 0:
+            page.setFillColor("#ECF4F6")
+            page.rect(31, y - 6, 532, 21, fill=1, stroke=0)
+        name = (
+            r["model"]
+            .split("/")[-1]
+            .replace("faster-whisper-", "")
+            .replace("paraphrase-multilingual-MiniLM-L12-v2", "MiniLM")
+            .replace("multilingual-e5-small", "E5")
+        )
+        row(
+            y,
+            [
+                r["id"],
+                name + " " + r["method"],
+                {"DONE": "Tam", "PARTIAL": "Kısmi", "BLOCKED": "Bekliyor"}[r["status"]],
+                r["units"],
+                "—" if r["coverage"] is None else f"{r['coverage']:.1%}",
+                "—" if r["gpu_seconds"] is None else f"{r['gpu_seconds']:.2f}",
+                "—" if r["cu"] is None else f"{r['cu']:.5f}",
+            ],
+        )
+    for i, t in enumerate(
+        [
+            "Çıktı birimi metinde cümle grubu, seste kelime, panelde zamanlı olaydır.",
+            "Kapsam, bağlantı üretilen kaynak birimlerinin oranıdır. Doğruluğu göstermez.",
+            "Ortak model süresi bir kez sayılır. Çizgi, ölçülmeyen veya paylaşılan değerdir.",
+            "Doğru, yanlış, zamanlama hatası ve ortak başarı için insan referansı yok.",
+            "D doğrudan, T Türkçe üzerinden, U iki yolun uyuşmasıdır.",
+        ]
+    ):
+        line(134 - i * 19, t, size=9)
+    page.save()
+    return buf.getvalue()
+
+
+def publish(store, commit, write):
+    c = directive(commit)
+    gen, reserved, seconds, history = balance(store)
+    jobs, attempts = recover(store)
+    rows, evidence = evaluate(jobs)
+    rt = Runtime(colab())
+    available = min(rt.cu(), c["cu_limit_total"] - reserved)
+    if (
+        datetime.now(UTC) >= datetime.fromisoformat(c["expires_at_utc"])
+        or seconds >= c["runtime_seconds_total"]
+    ):
+        available = 0
+    state = {
+        "commit": commit,
+        "checked": current(),
+        "approved": c["cu_limit_total"],
+        "available": max(0, available),
+        "observed": sum(x["observed_delta"] for x in history),
+        "reserved": reserved,
+        "seconds": seconds,
+        "limit": c["runtime_seconds_total"],
+        "expiry": c["expires_at_utc"],
+        "closed": len(history),
+        "open": len(rt.listing()),
+        "attempts": attempts,
+        "next_trigger": None,
+        "scope": "independent",
+        "corpus_done": 0,
+    }
+    for key in ("DONE", "PARTIAL", "BLOCKED"):
+        state[key.lower()] = sum(r["status"] == key for r in rows.values())
+    if not write:
+        return state
+    sources = inspect(store)
+    specs = request()["models"]
+    rates = {x["peak_rate"] for x in history if x["peak_rate"]}
+    for key, row in rows.items():
+        if key == "A06":
+            row["gpu_seconds"] = (
+                sum(
+                    j["inference_s"]
+                    for k, j in jobs.items()
+                    if k.startswith("C") and j.get("status") == "DONE"
+                )
+                or None
+            )
+        if row["gpu_seconds"] and len(rates) == 1:
+            row["cu"] = row["gpu_seconds"] * next(iter(rates)) / 3600
+    models = {
+        k: dict(
+            {a: b for a, b in j.items() if a not in ("tracks", "vectors", "ctc")},
+            model=specs[k]["model"],
+        )
+        for k, j in jobs.items()
+    }
+    errors = [dict(id=k, **v) for k, v in models.items() if v["status"] != "DONE"]
+    metrics = {
+        "experiments": rows,
+        "models": models,
+        "cu_basis": "estimated shared inference cost once per model",
+        "reference": None,
+        "comparison": {
+            k: compare(g) for k, g in evidence.items() if k.startswith("T") and g
+        },
+        "evidence": evidence,
+    }
+    blockers = {
+        "drive": sources,
+        "rights": "UNKNOWN",
+        "inventory": store.inventory,
+        "reference": "UNMEASURED",
+        "scheduler": "UNAVAILABLE",
+        "device": "UNVERIFIED",
+        "models": errors,
+    }
+    version = f"research-{gen - 1:03}-" + digest(state)[:12]
+    store.subdir("01", "report", version)
+    files = {
+        "deneyler.csv": table(rows.values(), list(rows["T01"])),
+        "ilerleme.json": encoded(state),
+        "metrics.json": encoded(metrics),
+        "hatalar.csv": table(
+            errors, ["id", "stage", "error", "reason", "http", "line"]
+        ),
+        "engeller.json": encoded(blockers),
+        "SON_DURUM.pdf": pdf(state, rows, sources),
+    }
+    for name, b in files.items():
+        fid = store.write("report", name, b)
+    store.write(
+        "01",
+        version + ".json",
+        encoded({"version": version, "files": list(files), "state": state}),
+    )
+    return dict(state, pdf=fid, folder=store.dirs["report"])

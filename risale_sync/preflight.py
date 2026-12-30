@@ -15,7 +15,26 @@ KINDS = ("common", "text", "audio")
 LIMIT = 16 * 1024 * 1024
 
 
-def eligibility(row, kind, today):
+def eligibility(row, kind, today, overlay=None):
+    # External decisions are keyed by content digest, never read from the ZIP.
+    if overlay is not None:
+        from research_sources import eligible, rights
+
+        source = row.get("sha256")
+        decision = rights(source, overlay.get(source), today)
+        required = ("personal", "cloud", "timecodes")
+        if eligible(decision, required):
+            return "READY"
+        return next(
+            (
+                v
+                for v in ("RESTRICTED", "LOCAL_ONLY", "UNKNOWN", "PERSONAL_USE")
+                if any(decision[k] == v for k in required)
+            ),
+            "UNKNOWN",
+        )
+    if row.get("rights_origin") == "project_default":
+        return "UNKNOWN"
     fields = ["publication", "edition_id", "section", "basis", "language"]
     if kind == "audio":
         fields += ["reader", "audio_source"]
@@ -66,7 +85,7 @@ def valid_path(name):
     )
 
 
-def inspect_row(z, prefix, row, kind, today):
+def inspect_row(z, prefix, row, kind, today, overlay=None):
     if not isinstance(row, dict) or not valid_path(row.get("path")):
         return "BROKEN_PATH"
     path = prefix + row["path"]
@@ -93,7 +112,7 @@ def inspect_row(z, prefix, row, kind, today):
     actual = (
         "audio" if path.lower().endswith((".mp3", ".wav", ".m4a", ".flac")) else kind
     )
-    return eligibility(row, actual, today)
+    return eligibility(row, actual, today, overlay)
 
 
 def access_metadata(z):
@@ -172,7 +191,7 @@ def enrich(row, metadata):
     return {**merged, **metadata.get("*", {})}
 
 
-def scan(path, kind):
+def scan(path, kind, overlay=None):
     counts = Counter()
     today = datetime.now(UTC).date()
     try:
@@ -240,7 +259,7 @@ def scan(path, kind):
                         counts["WAIT_RIGHTS_EXTERNAL"] += 1
                         continue
                     try:
-                        counts[inspect_row(z, prefix, row, kind, today)] += 1
+                        counts[inspect_row(z, prefix, row, kind, today, overlay)] += 1
                     except (BadZipFile, OSError, RuntimeError, ValueError):
                         counts["BROKEN_RECORD"] += 1
     except (

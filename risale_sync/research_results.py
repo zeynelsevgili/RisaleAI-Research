@@ -1,12 +1,14 @@
 """Derive experiment evidence only from actual outputs. No label-based choices."""
 
 from itertools import permutations
+
 import numpy as np
+
 from baslat import require
 from research_input import TEXT
 from suite_catalog import catalog, digest
-from suite_text import align, coordinates
 from suite_panels import resolve, seek
+from suite_text import align, coordinates, route
 
 
 def edition(lang):
@@ -14,20 +16,20 @@ def edition(lang):
     for i, text in enumerate(TEXT[lang]):
         _, spans = coordinates(text)
         rows.append(
-            dict(
-                text=text,
-                paragraph=i // 2,
-                id=i,
-                utf16=[0, len(text.encode("utf-16-le")) // 2],
-                mapping=spans,
-            )
+            {
+                "text": text,
+                "paragraph": i // 2,
+                "id": i,
+                "utf16": [0, len(text.encode("utf-16-le")) // 2],
+                "mapping": spans,
+            }
         )
-    return dict(
-        edition=lang + "-" + digest(rows),
-        work="independent-library",
-        section="01",
-        units=rows,
-    )
+    return {
+        "edition": lang + "-" + digest(rows),
+        "work": "independent-library",
+        "section": "01",
+        "units": rows,
+    }
 
 
 def texts(spec, data):
@@ -40,7 +42,7 @@ def texts(spec, data):
     )
     vectors = {}
     offset = 0
-    for lang, lines in TEXT.items():
+    for lines in TEXT.values():
         for s in lines:
             vectors[spec["prefix"] + coordinates(s)[0]] = matrix[offset]
             offset += 1
@@ -94,7 +96,9 @@ def audio_rows(key, jobs):
         for k, (a, b) in sorted(words.items()):
             if a < 0 or b <= a or rows and a < rows[-1]["end_ms"]:
                 continue
-            rows.append(dict(word_id=k, start_ms=a, end_ms=b, occurrence_id=str(k)))
+            rows.append(
+                {"word_id": k, "start_ms": a, "end_ms": b, "occurrence_id": str(k)}
+            )
         if rows:
             result[lang] = rows
     return result
@@ -129,13 +133,40 @@ def panels(spec, groups, tracks):
             granularity, match = resolve(spec, paths, a, b)
             links[k] = match
             levels.append(granularity)
-        out[a + "-" + b] = dict(
-            links=links,
-            levels=levels,
-            touches=[seek(i, tracks[a], links) for i in range(len(TEXT[b]))],
-            audio_version=digest(tracks[a]),
-            text_version=digest(groups),
-        )
+        first = {}
+        for row in tracks[a]:
+            index = indices[row["word_id"]]
+            first.setdefault(index if spec["level"] == "sentence" else index // 2, row)
+        out[a + "-" + b] = {
+            "links": links,
+            "levels": levels,
+            "touches": [
+                seek(i, list(first.values()), links) for i in range(len(TEXT[b]))
+            ],
+            "audio_version": digest(tracks[a]),
+            "text_version": digest(groups),
+        }
+    return out
+
+
+def compare(groups):
+    out = {}
+    for a, b in (("en", "de"), ("de", "en")):
+        for level in ("sentence", "paragraph"):
+
+            def matches(x, y, level=level):
+                return {
+                    k: right for left, right in groups[x + "-" + y][level] for k in left
+                }
+
+            direct, first, second = matches(a, b), matches(a, "tr"), matches("tr", b)
+            out[a + "-" + b + "-" + level] = {
+                method: [
+                    route(method, direct.get(i, []), first.get(i, []), second)
+                    for i in range(len(TEXT[a]))
+                ]
+                for method in "DTU"
+            }
     return out
 
 
@@ -144,7 +175,7 @@ def evaluate(jobs):
     rows = {}
     for key, spec in catalog().items():
         dep = (
-            "T%02d" % (int(key[1:]) - (1 - int(key[1:]) % 2))
+            f"T{int(key[1:]) - (1 - int(key[1:]) % 2):02}"
             if key.startswith("T")
             else "A01"
             if key == "A02"
@@ -178,24 +209,44 @@ def evaluate(jobs):
             else len(x)
             for x in payload.values()
         )
-        rows[key] = dict(
-            id=key,
-            model=spec.get("model", dep),
-            method=spec["method"],
-            dependency=dep,
-            status="DONE" if payload else "BLOCKED",
-            reason="INDEPENDENT_ONLY"
+        if key.startswith("A"):
+            total = sum(len(line.split()) for lines in TEXT.values() for line in lines)
+            linked = count
+        elif key.startswith("T"):
+            total = 2 * sum(map(len, TEXT.values()))
+            linked = sum(
+                len({i for left, right in group["sentence"] if right for i in left})
+                for group in payload.values()
+            )
+        else:
+            total = count
+            linked = sum(
+                bool(v) for group in payload.values() for v in group["links"].values()
+            )
+        rows[key] = {
+            "id": key,
+            "model": spec.get("model", dep),
+            "method": spec["method"] + " " + spec.get("level", ""),
+            "dependency": dep,
+            "status": (
+                "PARTIAL"
+                if key.startswith("A") and len(payload) < len(TEXT)
+                else "DONE"
+            )
+            if payload
+            else "BLOCKED",
+            "reason": "INDEPENDENT_ONLY"
             if payload
             else base.get("error", "MISSING_DEPENDENCY"),
-            units=count,
-            groups=len(payload),
-            correct=None,
-            wrong=None,
-            blank=None,
-            coverage=None,
-            timing_error=None,
-            joint_accuracy=None,
-            gpu_seconds=base.get("inference_s") if key == dep else None,
-            cu=None,
-        )
+            "units": count,
+            "groups": len(payload),
+            "correct": None,
+            "wrong": None,
+            "blank": total - linked if payload else None,
+            "coverage": linked / total if payload and total else None,
+            "timing_error": None,
+            "joint_accuracy": None,
+            "gpu_seconds": base.get("inference_s") if key == dep else None,
+            "cu": None,
+        }
     return rows, evidence

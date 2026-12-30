@@ -4,14 +4,14 @@ import base64
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
-import subprocess
 from datetime import datetime
 
 from baslat import HERE, encoded, require
 from research_input import TEXT, speech
-from research_ledger import acquire, balance, current, recover, pack
+from research_ledger import acquire, balance, current, pack, recover
 from suite_catalog import CTC, catalog, closed, digest, gate
 
 sys.path.insert(0, str(HERE.parent))
@@ -42,13 +42,14 @@ def request():
         k: specs[k] for k in ("T03", "A01", "T01", "A03", "T05", "T07", "A04", "A05")
     }
     models.update({"C" + lang: {"model": model} for lang, model in CTC.items()})
-    return dict(text=TEXT, models=models)
+    return {"text": TEXT, "models": models}
 
 
 def upload(j, name, b):
     j.req(
         "/api/contents/content/" + name,
         "PUT",
+        timeout=25,
         json={
             "type": "file",
             "format": "base64",
@@ -81,7 +82,7 @@ def check_job(c, commit, prior, seconds):
 
 def run(store, commit):
     c = directive(commit)
-    generation, prior, elapsed, history = balance(store)
+    generation, prior, elapsed, _history = balance(store)
     check_job(c, commit, prior, elapsed)
     require(
         os.getenv("RS_EXECUTE") == commit
@@ -129,13 +130,15 @@ def run(store, commit):
         "01",
         "research-policy-" + commit[:12] + ".json",
         encoded(
-            dict(
-                control=c,
-                source="explicit_user_instruction",
-                scope="independent",
-                input_hashes={k: hashlib.sha256(v).hexdigest() for k, v in pcm.items()},
-                kernel=hashlib.sha256(kernel).hexdigest(),
-            )
+            {
+                "control": c,
+                "source": "explicit_user_instruction",
+                "scope": "independent",
+                "input_hashes": {
+                    k: hashlib.sha256(v).hexdigest() for k, v in pcm.items()
+                },
+                "kernel": hashlib.sha256(kernel).hexdigest(),
+            }
         ),
     )
     marker, key = acquire(store, commit, c, generation)
@@ -220,13 +223,13 @@ print('STARTED')""",
                     )
                     if previous != fingerprint or time.monotonic() - recent > 210:
                         seq += 1
-                        packet = dict(
-                            captured=current(),
-                            elapsed=time.monotonic() - start,
-                            rate=rate,
-                            observed=charged,
-                            data=result,
-                        )
+                        packet = {
+                            "captured": current(),
+                            "elapsed": time.monotonic() - start,
+                            "rate": rate,
+                            "observed": charged,
+                            "data": result,
+                        }
                         store.write("03", f"{key}-part-{seq:04}.json", pack(packet))
                         recent = time.monotonic()
                         previous = fingerprint
@@ -262,16 +265,16 @@ print('STARTED')""",
         ):
             after = rt.cu()
             delta = before - after
-            final = dict(
-                owner=marker["owner"],
-                seconds=duration,
-                charge=max(charged, delta, max(rate, 1.32) * duration / 3600),
-                observed_delta=delta,
-                peak_rate=rate,
-                confirmed=True,
-                closed=current(),
-                remaining=rt.remaining,
-            )
+            final = {
+                "owner": marker["owner"],
+                "seconds": duration,
+                "charge": max(charged, delta, max(rate, 1.32) * duration / 3600),
+                "observed_delta": delta,
+                "peak_rate": rate,
+                "confirmed": True,
+                "closed": current(),
+                "remaining": rt.remaining,
+            }
             store.write("03", key + "-closed.json", encoded(final))
             print("verified closure", duration, delta, rate, rt.remaining)
     return key

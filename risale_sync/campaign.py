@@ -129,7 +129,12 @@ def restore(store, jobkeys):
     return outputs
 
 
-def calculate(store, jobkeys, prior, run):
+def calculate(store, jobkeys, prior, run, mode="synthetic_only"):
+    if mode == "research":
+        from research_runner import run as infer
+
+        return infer(store, run)
+    require(mode == "synthetic_only", "mode")
     batch = dict(prior)
 
     def save(key, result):
@@ -157,14 +162,15 @@ def calculate(store, jobkeys, prior, run):
 def view(state):
     return {
         "run": state["run"],
-        "status": "WAIT_INPUT",
+        "status": state.get("status")
+        or ("WAIT_INPUT" if not state["authorized"] else "PENDING"),
         "checkpoint": state["seal"],
         "verified": len(state["adapters"]),
-        "real_done": 0,
+        "real_done": state["real_done"],
         "attempts": state["attempts"],
-        "cu": 0,
-        "opened": 0,
-        "next_trigger": None,
+        "cu": state["cu"],
+        "opened": state["runtimes_opened"],
+        "next_trigger": state["next_trigger"],
         "checked": utc(),
     }
 
@@ -372,16 +378,16 @@ def main():
     )
     with lock(Path(tempfile.gettempdir()) / ("sync-init-" + str(os.getuid()))):
         if a.mode == "research":
-            from research_runner import run
-
             store = Store()
+            if a.cmd in ("pause", "resume", "stop"):
+                return {"status": check_control(store, a.cmd)["stop"]}
             cfg = check_control(store, "status")
             require(not cfg["stop"] and not cfg["pause"], "stopped")
             if a.cmd == "tick":
-                return run(store, git("rev-parse", "HEAD"))
-            from research_ledger import balance
+                return calculate(store, None, None, git("rev-parse", "HEAD"), a.mode)
+            from research_report import publish
 
-            return balance(store)[:3]
+            return publish(store, git("rev-parse", "HEAD"), a.cmd == "report")
         return execute(Store(a.cmd == "tick"), a.cmd, git("rev-parse", "HEAD"))
 
 

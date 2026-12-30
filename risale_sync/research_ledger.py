@@ -23,13 +23,13 @@ def read_json(store, name):
 
 def claim(store, fid, name, payload):
     mime = "application/json"
-    meta = dict(
-        id=valid_id(fid),
-        name=name,
-        appProperties=LABEL,
-        parents=[store.dirs["03"]],
-        mimeType=mime,
-    )
+    meta = {
+        "id": valid_id(fid),
+        "name": name,
+        "appProperties": LABEL,
+        "parents": [store.dirs["03"]],
+        "mimeType": mime,
+    }
     boundary = uuid.uuid4().hex
     body = (
         b"".join(
@@ -67,9 +67,9 @@ def bootstrap(store):
     obj = read_json(store, name)
     if obj is None:
         ids = store.api.call(
-            "GET", "drive/v3/files/generateIds", dict(count=101, space="drive")
+            "GET", "drive/v3/files/generateIds", {"count": 101, "space": "drive"}
         )["ids"]
-        obj = dict(campaign=ID, ids=ids)
+        obj = {"campaign": ID, "ids": ids}
         store.write("03", name, encoded(obj))
     require(obj["campaign"] == ID and len(set(obj["ids"])) == 101, "slots")
     return obj
@@ -81,13 +81,15 @@ def race(store):
         return
 
     def run(i):
-        return claim(store, ids[0], "research-lock-test.json", dict(test=i))
+        return claim(store, ids[0], "research-lock-test.json", {"test": i})
 
     with ThreadPoolExecutor(2) as pool:
         wins = list(pool.map(run, [1, 2]))
     require(sum(wins) == 1, "lock failed")
     store.write(
-        "03", "research-lock-proof.json", encoded(dict(winners=sum(wins), contenders=2))
+        "03",
+        "research-lock-proof.json",
+        encoded({"winners": sum(wins), "contenders": 2}),
     )
 
 
@@ -123,40 +125,43 @@ def balance(store):
 
 def acquire(store, revision, config, expected):
     validate(config)
-    generation, cost, seconds, history = balance(store)
+    generation, _cost, _seconds, _history = balance(store)
     require(generation == expected, "stale generation")
     require(store.read("03", "research-lock-proof.json"), "lock unverified")
     slots = read_json(store, "research-slots-v1.json")
     token = uuid.uuid4().hex
     key = f"research-{generation:03}"
-    marker = dict(
-        owner=token,
-        revision=revision,
-        started=current(),
-        runtime="pilot-" + token,
-        budget=digest(config),
-        generation=generation,
-    )
+    marker = {
+        "owner": token,
+        "revision": revision,
+        "started": current(),
+        "runtime": "pilot-" + token,
+        "budget": digest(config),
+        "generation": generation,
+    }
     require(claim(store, slots["ids"][generation], key + ".json", marker), "busy")
     return marker, key
 
 
 def pack(data):
-    import base64, zlib
+    import base64
+    import zlib
 
     return encoded(
-        dict(
-            zlib=base64.b64encode(
+        {
+            "zlib": base64.b64encode(
                 zlib.compress(
                     json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
                 )
             ).decode()
-        )
+        }
     )
 
 
 def recover(store):
-    import re, base64, zlib
+    import base64
+    import re
+    import zlib
 
     latest = {}
     for item in store.listing(store.dirs["03"]):
