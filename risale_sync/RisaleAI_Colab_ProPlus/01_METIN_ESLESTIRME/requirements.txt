@@ -1,0 +1,9 @@
+# PILOT, arşivden yeniden hesap ve çevrimdışı teknik deneme
+numpy>=1.26,<3
+# Yalnız yeni vektör ya da yeniden sıralama için
+torch>=2.6,<3
+sentence-transformers>=5.1,<7
+transformers>=4.51,<6
+huggingface-hub>=0.32,<2
+safetensors>=0.5,<1
+

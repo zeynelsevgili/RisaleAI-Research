@@ -1,0 +1,9 @@
+# Yerel denemede Python 3, faster-whisper 1.2.1, CTranslate2 4.9.5 ve PyAV 19.1.0 kullanıldı.
+faster-whisper==1.2.1
+ctranslate2>=4.6,<5
+av>=13,<20
+numpy>=1.26,<3
+rapidfuzz>=3.9,<5
+requests>=2.31,<3
+tqdm>=4.66,<5
+huggingface-hub>=0.25,<3

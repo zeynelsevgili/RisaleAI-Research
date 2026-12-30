@@ -1,0 +1,45 @@
+{
+  "version": "flow-1.0.1",
+  "band": 14,
+  "mergePenalty": 0.045,
+  "reviewScore": 0.8,
+  "reviewMargin": 0.015,
+  "diskMinimumMiB": 128,
+  "maxTokens": 256,
+  "pilot": {},
+  "models": {
+    "saved-e5": {
+      "threshold": 0.65,
+      "matrix": "e5"
+    },
+    "saved-mini": {
+      "threshold": 0.65,
+      "matrix": "emb"
+    },
+    "hash": {
+      "threshold": 0.14
+    },
+    "e5": {
+      "threshold": 0.65,
+      "name": "intfloat/multilingual-e5-small",
+      "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "prefix": "query: "
+    },
+    "mini": {
+      "threshold": 0.65,
+      "name": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+      "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+    },
+    "labse": {
+      "threshold": 0.55,
+      "name": "sentence-transformers/LaBSE"
+    },
+    "bge": {
+      "threshold": 0.55,
+      "name": "BAAI/bge-m3"
+    },
+    "rerank": {
+      "name": "BAAI/bge-reranker-v2-m3"
+    }
+  }
+}

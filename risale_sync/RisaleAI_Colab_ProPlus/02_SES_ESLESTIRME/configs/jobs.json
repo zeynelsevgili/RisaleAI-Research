@@ -1,0 +1,7 @@
+{
+  "jobs": [],
+  "pilot_count": 3,
+  "pilot_seconds": 150,
+  "cost_per_gpu_hour": null,
+  "currency": null
+}
