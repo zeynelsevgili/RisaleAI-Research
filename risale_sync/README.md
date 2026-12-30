@@ -33,4 +33,44 @@ python -B otonom.py --work "$D/kuyruk"
 - drive_hazirla.py hiçbir parametre verilmezse yalnızca plan gösterir. Açıkça izin verilmiş --apply modunda mevcut pilot/auth.py ile çalışır. RISALE_SYNC_EMAIL ve RISALE_SYNC_FOLDER hedefi özel oturumda sağlanır. Üç örnek dosyayla sınırlıdır. Dosya üzerine yazma, silme ve paylaşma API’si kullanmaz. İsim çakışmasında durur. Aynı anda tek kurucu çalıştırılır.
 - RisaleAI_Colab_ProPlus altında iki motorun 15 kaynak modülü, iki bağımlılık listesi ve iki başlangıç ayarı bulunur. Metin pilot kimlikleri çıkarıldı, ses işleri boştur. Tam eski PILOT komutları bu seçkide orijinal arşiv girdilerine sahip değildir. Bunları burada çalıştırmak yerine yeni kapsamlı görevde bağımsız bir giriş uyarlayıcısı kullanılır. Kaynak paketleri hazırlayan, başka modüllerin üzerine yazabilen prepare_pilot.py yalnız yerel arşivdedir.
 
-Gerçek model, uzun ses pencereleri, dağıtık eşzamanlama, Drive’dan geri yükleme, dinamik rapor üretimi ve zamanlanmış görev bağlantısı geliştirme kapsamındadır. [Otonom görev](OTONOM_GOREV.md) bu ayrımı ve kabul testlerini tanımlar. Bu belgeleri okumak canlı işlem başlatmaz.
+Sentetik işler için Drive geri yüklemesi ve rapor üretimi aşağıda açıklanmıştır. Gerçek model, uzun ses pencereleri, dağıtık eşzamanlama ve zamanlanmış görev bağlantısı sonraki aşamalardır. [Otonom görev](OTONOM_GOREV.md) bu ayrımı ve kabul testlerini tanımlar. Bu belgeleri okumak canlı işlem başlatmaz.
+
+## Sıfır CU ile sentetik denetleyici
+
+Depo kökündeki bağımlılıklara ek olarak bu klasörün requirements.txt dosyasını sanal ortama kurun. Linux PDF çıktısı için DejaVu Sans gerekir. Özel çalışma dizinlerini depo dışında tutun. Komutlar bu klasörden çalışır.
+
+```sh
+python -B worker.py self-test
+python -B worker.py plan
+python -B -m unittest discover
+```
+
+Drive işlemleri yalnızca özel süreçte sağlanan RISALE_SYNC_EMAIL ve RISALE_SYNC_FOLDER hedefleriyle, pilot/auth.py içindeki Drive kimliğiyle yapılır. Kurulumu bir kez tek kurucuyla çalıştırın. İlk kurulumdan sonra yalnızca --verify kullanın.
+
+```sh
+python -B drive_hazirla.py --apply
+python -B drive_hazirla.py --verify
+python -B worker.py tick --drive --steps 1
+python -B worker.py tick --drive
+python -B worker.py status --drive
+```
+
+- --drive olmadan plan görüntülenir. status salt okunurdur. report tamamlanan kampanyada eksik raporları tamamlar. pause, resume ve stop aynı --drive seçeneğini kullanır. stop kalıcıdır. resume son tarihi uzatmaz. İlk çağrıdan 24 saat sonra tick işlem yapmaz.
+- Tek çağrı için `python -B worker.py tick --drive` kullanın. Bu komut kendiliğinden zamanlama oluşturmaz. Aynı anda yalnız bir işçi çalıştırın. Yerel kilit makineler arasında çalışmaz. Dağıtık kilit ve yetki olmadan ücretli iş başlatılmaz. Bu sürümde Colab çağrısı yoktur.
+- Her başlangıç ve bitişte iş durumu ile tamamlanmış çıktılar SHA-256 zincirine eklenir. Bir sonraki çağrı yeni bir geçici dizinde zinciri okur. Bozuk veya çelişkili kayıt elle inceleme gerektirir. Aynı adla farklı içerik bulunursa üzerine yazılmaz. Duraklatma komutları sıralı kontrol dosyalarıdır. Raporlar ilk doğrulanmış sürümü korur. Zaman ölçümleri yalnız rapor anına kadar son süreci kapsar.
+- Eşikler öneridir. Gerçek kabul, insan referansı, fiziksel cihaz ve uzun ses işlemesi bu sentetik akışla doğrulanmaz. Gerçek veri sırası Türkçe ↔ İngilizce ve Türkçe ↔ Almanca, sonra her sesin kendi dilindeki baskısı ve en son iki ekrandır.
+
+## Yerel ZIP kontrolü
+
+Aşağıdaki komut yalnız yerel dosyaları okur. Çıktı dizinini depo dışında seçin.
+
+```sh
+umask 077
+python -B preflight.py --common /yerel/RisaleAI_Colab_Ortak_Veriler.zip \
+  --text /yerel/RisaleAI_Colab_Metin.zip --audio /yerel/RisaleAI_Colab_Ses.zip \
+  > /yerel/on-kontrol.json
+```
+
+manifest.json içindeki files kayıtları ve audio.jsonl satırları okunur. path manifestoya göre yereldir. bytes ve sha256 arşiv içindeki dosyadan denetlenir. publication, edition_id, section, language, basis ve ISO tarihli expires zorunludur. Ses için reader ve audio_source gerekir. permissions altında local, cloud, download, derivatives, training ve redistribution ayrı mantıksal alanlardır. authorized ve cloud_authorized kaynak bayrakları korunur. URL içeren dış sesler indirilmez. Eksik veya farklı şema incelemeye bırakılır.
+
+READY_FOR_REVIEW yalnızca yerel ön kontrolü geçen kayıt sayısıdır. İzin dayanağı ve özetin güvenilirliği ayrıca doğrulanır. gate fonksiyonu bağımsız kampanya onayı, kaynak uygunluğu, açık hızlandırıcı seçimi, tek işçi ve pozitif süre ile CU sınırlarını inceler. Hiçbir sonucu otomatik tahsis başlatmaz.

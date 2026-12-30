@@ -35,9 +35,14 @@ def seed():
           'expected_index':[None,0,0,None,None,1,1,None]}
     return {'plan.json':encoded(plan),'ornek_metin.json':encoded(text),'ornek_zaman.json':encoded(cues)}
 
+def git_marker(folder):
+    marker = folder / '.git'
+    # Some sandboxes mount an empty read-only .git guard under /tmp.
+    return marker.is_symlink() or marker.is_file() or (marker.is_dir() and any(marker.iterdir()))
+
 def write_seed(target):
     target=target.resolve()
-    if target==HERE or HERE in target.parents or any((x/'.git').exists() for x in (target,*target.parents)):
+    if target==HERE or HERE in target.parents or any(git_marker(x) for x in (target,*target.parents)):
         raise ValueError('Use an output directory outside Git')
     target.mkdir(parents=True,exist_ok=True)
     for k,v in seed().items():

@@ -5,7 +5,7 @@ this idempotent local fixture runner.
 import argparse, hashlib, json, os, tempfile, time, sys
 from pathlib import Path
 from contextlib import contextmanager
-from baslat import HERE, T, A, encoded, seed, require, load_at
+from baslat import git_marker, HERE, T, A, encoded, seed, require, load_at
 from olcum import joint, timing, text_scores
 DAG={'text':(), 'audio':(), 'joint':('text','audio'), 'report':('joint',)}
 def sha(b):
@@ -77,7 +77,7 @@ def example_job(task,parents):
 
 def work(base, *, job=example_job, steps=4, now=time.time, checkpoint=None):
     base=Path(base).resolve()
-    require(base!=HERE and HERE not in base.parents and not any((x/'.git').exists() for x in (base,*base.parents)),'use an external work directory')
+    require(base!=HERE and HERE not in base.parents and not any(git_marker(x) for x in (base,*base.parents)),'use an external work directory')
     revision=version()
     folder=base/('fixture-'+revision[:20])
     with lock(folder):

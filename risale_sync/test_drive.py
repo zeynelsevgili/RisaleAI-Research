@@ -5,11 +5,11 @@ class Mock:
     def __init__(self):
         self.items={};self.files={};self.shared=False
     def account(self):return 'fixture'
-    def get(self,k):return dict(id=k,name=ROOT,shared=self.shared,trashed=False,mimeType=FOLDER)
+    def get(self,k):return dict(id=k,name=ROOT,ownedByMe=True,shared=self.shared,trashed=False,mimeType=FOLDER)
     def find(self,parent,name):return self.items.get((parent,name))
     def create(self,parent,name,b):
         i='synthetic'+str(len(self.items))
-        obj=dict(id=i,parents=[parent],appProperties=TAG.copy(),name=name,shared=False,trashed=False,
+        obj=dict(id=i,parents=[parent],appProperties=TAG.copy(),name=name,ownedByMe=True,shared=False,trashed=False,
                  mimeType=FOLDER if b is None else 'application/json',size=len(b or b''))
         self.items[parent,name]=obj
         if b is not None:self.files[i]=b

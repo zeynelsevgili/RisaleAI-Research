@@ -2,11 +2,11 @@
 Only seed() bytes can be written. Never traverses a directory to upload files.
 Production orchestration must provide a single writer. No credential in repo.
 """
-import argparse,json,os,re,sys,uuid
+import hashlib,tempfile, argparse,json,os,re,sys,uuid
 from pathlib import Path
 from baslat import seed, require
 FOLDER='application/vnd.google-apps.folder'
-FIELDS='id,name,mimeType,parents,shared,trashed,appProperties,size'
+FIELDS='ownedByMe,id,name,mimeType,parents,shared,trashed,appProperties,size'
 TAG={'risale_sync':'seed_v1'}
 BASE='https://www.googleapis.com/'
 ROOT='RisaleAI_Codex_Pilot'
@@ -17,7 +17,7 @@ def valid_id(x):
     return x
 
 def safe(obj,name,mime,parent=None):
-    require(obj.get('name')==name and obj.get('mimeType')==mime and obj.get('shared') is False
+    require(obj.get('ownedByMe') is True and obj.get('name')==name and obj.get('mimeType')==mime and obj.get('shared') is False
             and obj.get('trashed') is False,'metadata mismatch')
     if parent:
         require(obj.get('parents')==[parent] and obj.get('appProperties',{}).get('risale_sync')==TAG['risale_sync'],'foreign object')
@@ -86,11 +86,28 @@ def setup(api,root,account):
                 new+=int(created)
     return {'status':'SEED_VERIFIED','new_folders':nf,'new_files':new,'verified_files':len(inputs)}
 
+def verified(api,root,account):
+    require(account and api.account().casefold()==account.casefold(),'account')
+    require(safe(api.get(root),ROOT,FOLDER)==root,'parent')
+    def child(parent,name,kind=FOLDER):
+        obj=api.find(parent,name)
+        require(obj is not None,'missing')
+        return safe(obj,name,kind,parent)
+    folder=child(root,CHILD)
+    inputs=seed()
+    folders={n:child(folder,n) for n in json.loads(inputs['plan.json'])['folders']}
+    for name,data in inputs.items():
+        raw=api.read(child(folders['00_Girdi'],name,'application/json'))
+        require(raw==data and hashlib.sha256(raw).digest()==hashlib.sha256(data).digest(),'invalid seed')
+    return folders
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--apply',action='store_true',help='create missing synthetic files after validation')
+    p.add_argument('--verify',action='store_true')
     args=p.parse_args()
-    if not args.apply:
+    if not args.apply and not args.verify:
         print('DRY_RUN',CHILD,', '.join(seed()))
         return
     root=os.environ.get('RISALE_SYNC_FOLDER','')
@@ -100,7 +117,14 @@ def main():
     require((repo/'pilot/auth.py').is_file(),'pilot/auth.py unavailable')
     sys.path.insert(0,str(repo))
     from pilot.auth import drive
-    print(json.dumps(setup(Client(drive()),root,email)))
+    from otonom import lock
+    with lock(Path(tempfile.gettempdir())/('sync-init-'+str(os.getuid()))):
+        api=Client(drive())
+        if args.verify:
+            verified(api,root,email)
+            print('READBACK_OK 3/3 SHA256')
+        else:
+            print(json.dumps(setup(api,root,email)))
 if __name__=='__main__':
     try:main()
     except Exception as e:
