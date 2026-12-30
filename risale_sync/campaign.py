@@ -350,6 +350,9 @@ def main():
         ],
     )
     p.add_argument("--drive", action="store_true")
+    p.add_argument(
+        "--mode", choices=["synthetic_only", "research"], default="synthetic_only"
+    )
     a = p.parse_args()
     if a.cmd == "plan":
         return catalog()
@@ -368,6 +371,17 @@ def main():
         "branch",
     )
     with lock(Path(tempfile.gettempdir()) / ("sync-init-" + str(os.getuid()))):
+        if a.mode == "research":
+            from research_runner import run
+
+            store = Store()
+            cfg = check_control(store, "status")
+            require(not cfg["stop"] and not cfg["pause"], "stopped")
+            if a.cmd == "tick":
+                return run(store, git("rev-parse", "HEAD"))
+            from research_ledger import balance
+
+            return balance(store)[:3]
         return execute(Store(a.cmd == "tick"), a.cmd, git("rev-parse", "HEAD"))
 
 

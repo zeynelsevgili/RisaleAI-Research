@@ -125,7 +125,16 @@ class Store:
                 self.inventory["additional"] = len(
                     [o for o in existing if o["name"] not in seed() and o["name"] != ID]
                 )
-            obj = self.api.find(parent, ID)
+            if k in ("00", "01") and os.getenv("RS_STATE"):
+                if k == "00":
+                    require(parent == os.environ["RS_INPUT"], "input binding")
+                obj = (
+                    self.api.get(valid_id(os.environ["RS_STATE"]))
+                    if k == "01"
+                    else self.api.find(parent, ID)
+                )
+            else:
+                obj = self.api.find(parent, ID)
             if obj:
                 self.dirs[k] = self.safe(obj, parent, ID, FOLDER)
             elif initialize:

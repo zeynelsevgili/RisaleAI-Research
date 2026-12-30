@@ -177,7 +177,7 @@ def gate(
         for x, k in [(spent, "cu_limit_total"), (seconds, "runtime_seconds_total")]
     ):
         return "WAIT_BUDGET"
-    return "WAIT_REVIEW"
+    return "READY"
 
 
 def catalog():

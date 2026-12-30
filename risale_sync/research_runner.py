@@ -1,0 +1,235 @@
+"""Time-bounded T4 execution of versioned independent examples."""
+
+import base64
+import hashlib
+import json
+import os
+import sys
+import time
+from datetime import datetime
+
+from baslat import HERE, encoded, require
+from research_input import TEXT, speech
+from research_ledger import acquire, balance, current
+from suite_catalog import CTC, catalog, closed, digest, gate
+
+sys.path.insert(0, str(HERE.parent))
+from pilot.auth import colab
+from pilot.jupyter import Jupyter
+from pilot.mcp import MCP
+from pilot.runtime import Runtime
+
+
+def directive(commit):
+    # Caller supplies an externally approved budget. A Drive document cannot enable allocation.
+    return dict(
+        closed(),
+        mode="research",
+        allowed_input_ids=[digest(TEXT)],
+        allowed_operations=["inference", "alignment", "cloud"],
+        accelerators=["T4"],
+        approved_code_revision=commit,
+        cu_limit_total=float(os.environ["RS_CU"]),
+        runtime_seconds_total=int(os.environ["RS_SECONDS"]),
+        expires_at_utc=os.environ["RS_EXPIRY"],
+    )
+
+
+def request():
+    specs = catalog()
+    models = {
+        k: specs[k] for k in ("T03", "A01", "T01", "A03", "T05", "T07", "A04", "A05")
+    }
+    models.update({"C" + lang: {"model": model} for lang, model in CTC.items()})
+    return dict(text=TEXT, models=models)
+
+
+def upload(j, name, b):
+    j.req(
+        "/api/contents/content/" + name,
+        "PUT",
+        json={
+            "type": "file",
+            "format": "base64",
+            "content": base64.b64encode(b).decode(),
+        },
+    )
+
+
+def check_job(c, commit, prior, seconds):
+    require(
+        gate(
+            c,
+            trusted=True,
+            revision=commit,
+            inputs=[digest(TEXT)],
+            operations=["inference", "alignment", "cloud"],
+            hardware="T4",
+            exclusive=True,
+            spent=prior,
+            seconds=seconds,
+        )
+        == "READY",
+        "policy",
+    )
+    require(
+        0 < c["cu_limit_total"] <= 100 and 0 < c["runtime_seconds_total"] <= 144000,
+        "limits",
+    )
+
+
+def run(store, commit):
+    c = directive(commit)
+    generation, prior, elapsed, history = balance(store)
+    check_job(c, commit, prior, elapsed)
+    require(
+        os.getenv("RS_EXECUTE") == commit
+        and generation == int(os.environ["RS_GENERATION"]),
+        "untrusted run",
+    )
+    rt = Runtime(colab())
+    require(not rt.listing(), "active runtime")
+    before, rate = rt.usage()
+    require(rate == 0 and before > 0, "account usage")
+    available = min(before, c["cu_limit_total"] - prior)
+    expires = datetime.fromisoformat(c["expires_at_utc"]).timestamp()
+    cutoff = int(
+        min(
+            expires - time.time(),
+            c["runtime_seconds_total"] - elapsed,
+            (available - 0.25) * 3600 / 5,
+            1865,
+        )
+        - 65
+    )
+    require(cutoff >= 90, "headroom")
+    pcm = speech()
+    data = request()
+    kernel = (HERE / "research_kernel.py").read_bytes()
+    compile(kernel, "research_kernel.py", "exec")
+    store.write(
+        "01",
+        "research-policy-" + commit[:12] + ".json",
+        encoded(
+            dict(
+                control=c,
+                source="explicit_user_instruction",
+                scope="independent",
+                input_hashes={k: hashlib.sha256(v).hexdigest() for k, v in pcm.items()},
+                kernel=hashlib.sha256(kernel).hexdigest(),
+            )
+        ),
+    )
+    marker, key = acquire(store, commit, c)
+    start = time.monotonic()
+    rate = 0
+    charged = 0
+    recent = 0
+    previous = None
+    try:
+        with rt.t4(rid=marker["runtime"], timeout=cutoff) as (name, info):
+
+            def monitor():
+                nonlocal rate, charged
+                b, r = rt.usage()
+                rate = max(r, rate)
+                charged = max(charged, before - b)
+                duration = time.monotonic() - start
+                require(
+                    time.time() + 65 < expires
+                    and max(charged, rate * duration / 3600) + max(rate, 5) * 65 / 3600
+                    < available
+                    and r <= 5,
+                    "stop",
+                )
+
+            monitor()
+            print("T4 allocation confirmed", key, rate)
+            j = Jupyter(info)
+            upload(j, "research_kernel.py", kernel)
+            upload(j, "request.json", json.dumps(data, ensure_ascii=False).encode())
+            for lang, b in pcm.items():
+                upload(j, lang + ".pcm", b)
+            client = MCP(rt.h)
+            with client.session(name) as sess:
+                ack = client.execute(
+                    sess,
+                    """import subprocess,sys,os,shutil
+assert shutil.disk_usage('/content').free>16*2**30
+with open('/content/private.log','wb') as log:
+ p=subprocess.Popen([sys.executable,'/content/research_kernel.py'],cwd='/content',stdout=log,stderr=log)
+print('STARTED')""",
+                )
+                require(ack.strip() == "STARTED", "launch")
+                last_check = 0
+                seq = 0
+                while True:
+                    time.sleep(5)
+                    if time.monotonic() - last_check > 15:
+                        monitor()
+                        last_check = time.monotonic()
+                    res = j.req("/api/contents/content?content=1").json()
+                    if not any(x["name"] == "progress.json" for x in res["content"]):
+                        require(time.monotonic() - start < 110, "startup")
+                        continue
+                    payload = j.download("progress")
+                    result = json.loads(payload)
+                    fingerprint = digest(
+                        [result.get("active"), list(result["jobs"]), result["complete"]]
+                    )
+                    if previous != fingerprint or time.monotonic() - recent > 210:
+                        seq += 1
+                        packet = dict(
+                            captured=current(),
+                            elapsed=time.monotonic() - start,
+                            rate=rate,
+                            observed=charged,
+                            data=result,
+                        )
+                        store.write("03", f"{key}-part-{seq:04}.json", encoded(packet))
+                        recent = time.monotonic()
+                        previous = fingerprint
+                        print(
+                            "progress",
+                            result.get("gpu"),
+                            result.get("active"),
+                            [
+                                (
+                                    k,
+                                    x["status"],
+                                    x.get("stage"),
+                                    x.get("error"),
+                                    x.get("http"),
+                                    x.get("line"),
+                                )
+                                for k, x in result["jobs"].items()
+                            ],
+                            result.get("fatal"),
+                        )
+                    if result["complete"]:
+                        break
+                store.write("03", key + "-result.json", encoded(result))
+            require(
+                not client.call("list_sessions", parent=name).get("sessions"),
+                "MCP sessions",
+            )
+    finally:
+        duration = time.monotonic() - start
+        if "runtimes/" + marker["runtime"] not in rt.listing() and hasattr(
+            rt, "elapsed"
+        ):
+            after = rt.cu()
+            delta = before - after
+            final = dict(
+                owner=marker["owner"],
+                seconds=duration,
+                charge=max(charged, delta, max(rate, 1.32) * duration / 3600),
+                observed_delta=delta,
+                peak_rate=rate,
+                confirmed=True,
+                closed=current(),
+                remaining=rt.remaining,
+            )
+            store.write("03", key + "-closed.json", encoded(final))
+            print("verified closure", duration, delta, rate, rt.remaining)
+    return key

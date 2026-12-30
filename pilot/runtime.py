@@ -62,11 +62,11 @@ class Runtime:
     def cpu(self):
         return self._allocate("NONE")
 
-    def t4(self):
-        return self._allocate("T4")
+    def t4(self, *, rid=None, timeout=115):
+        return self._allocate("T4", rid, timeout)
 
     @contextmanager
-    def _allocate(self, accelerator):
+    def _allocate(self, accelerator, rid=None, timeout=115):
         if accelerator not in ("T4", "NONE"):
             raise ValueError("unsupported accelerator")
         old = self.listing()
@@ -82,7 +82,13 @@ class Runtime:
                 "shape": "SHAPE_STANDARD",
             }
         )
-        rid = "pilot-" + uuid.uuid4().hex
+        rid = rid or "pilot-" + uuid.uuid4().hex
+        if (
+            not 1 <= timeout <= 3600
+            or not rid.startswith("pilot-")
+            or not rid[6:].isalnum()
+        ):
+            raise ValueError("session parameters")
         name = "runtimes/" + rid
         if name in old:
             raise RuntimeError("collision")
@@ -91,7 +97,7 @@ class Runtime:
         previous = signal.signal(signal.SIGALRM, stop)
         own = True
         try:
-            signal.alarm(115)
+            signal.alarm(timeout)
             try:
                 op = self.api(
                     "runtimes",
@@ -118,7 +124,7 @@ class Runtime:
             )
         finally:
             signal.setitimer(
-                signal.ITIMER_REAL, max(1, 179 - (time.monotonic() - start))
+                signal.ITIMER_REAL, max(1, timeout + 64 - (time.monotonic() - start))
             )
             try:
                 if own:
