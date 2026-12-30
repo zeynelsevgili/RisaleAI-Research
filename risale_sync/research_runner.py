@@ -9,6 +9,8 @@ import sys
 import time
 from datetime import datetime
 
+import requests
+
 from baslat import HERE, encoded, require
 from research_input import TEXT, speech
 from research_ledger import acquire, balance, current, pack, recover
@@ -19,6 +21,16 @@ from pilot.auth import colab
 from pilot.jupyter import Jupyter
 from pilot.mcp import MCP
 from pilot.runtime import Runtime
+
+
+def read_retry(fn, *args, **kwargs):
+    for attempt in range(3):
+        try:
+            return fn(*args, **kwargs)
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt == 2:
+                raise
+            time.sleep(1 + attempt)
 
 
 def directive(commit):
@@ -107,7 +119,7 @@ def run(store, commit):
         data["previous"] = jobs["A03"]["tracks"]
     rt = Runtime(colab())
     require(not rt.listing(), "active runtime")
-    before, rate = rt.usage()
+    before, rate = read_retry(rt.usage)
     require(rate == 0 and before > 0, "account usage")
     available = min(before, c["cu_limit_total"] - prior)
     expires = datetime.fromisoformat(c["expires_at_utc"]).timestamp()
@@ -148,11 +160,13 @@ def run(store, commit):
     recent = 0
     previous = None
     try:
+        cutoff = min(cutoff, int(expires - time.time() - 65))
+        require(cutoff > 0, "expired")
         with rt.t4(rid=marker["runtime"], timeout=cutoff) as (name, info):
 
             def monitor():
                 nonlocal rate, charged
-                b, r = rt.usage()
+                b, r = read_retry(rt.usage)
                 rate = max(r, rate)
                 charged = max(charged, before - b)
                 duration = time.monotonic() - start
@@ -212,11 +226,15 @@ print('STARTED')""",
                     if time.monotonic() - last_check > 15:
                         monitor()
                         last_check = time.monotonic()
-                    res = j.req("/api/contents/content?content=1").json()
+                    res = read_retry(
+                        j.req, "/api/contents/content?content=1", timeout=20
+                    ).json()
                     if not any(x["name"] == "progress.json" for x in res["content"]):
                         require(time.monotonic() - start < 110, "startup")
                         continue
-                    payload = j.req("/files/content/progress.json", timeout=45).content
+                    payload = read_retry(
+                        j.req, "/files/content/progress.json", timeout=45
+                    ).content
                     result = json.loads(payload)
                     fingerprint = digest(
                         [result.get("active"), list(result["jobs"]), result["complete"]]
@@ -260,10 +278,10 @@ print('STARTED')""",
             )
     finally:
         duration = time.monotonic() - start
-        if "runtimes/" + marker["runtime"] not in rt.listing() and hasattr(
+        if "runtimes/" + marker["runtime"] not in read_retry(rt.listing) and hasattr(
             rt, "elapsed"
         ):
-            after = rt.cu()
+            after = read_retry(rt.cu)
             delta = before - after
             final = {
                 "owner": marker["owner"],

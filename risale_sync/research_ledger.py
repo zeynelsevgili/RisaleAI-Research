@@ -158,7 +158,7 @@ def pack(data):
     )
 
 
-def recover(store):
+def recover(store, audit=None):
     import base64
     import re
     import zlib
@@ -175,7 +175,23 @@ def recover(store):
         raw = read_json(store, name)
         if "zlib" in raw:
             raw = json.loads(zlib.decompress(base64.b64decode(raw["zlib"])))
-        for key, value in raw.get("data", raw)["jobs"].items():
+        data = raw.get("data", raw)
+        if audit is not None:
+            audit.append(
+                {
+                    "generation": int(name[9:12]),
+                    "complete": data.get("complete"),
+                    "gpu": data.get("gpu"),
+                    "cuda": data.get("cuda"),
+                    "torch": data.get("torch"),
+                    "failures": [
+                        {"id": k, **v}
+                        for k, v in data["jobs"].items()
+                        if v["status"] != "DONE"
+                    ],
+                }
+            )
+        for key, value in data["jobs"].items():
             attempts[key] = attempts.get(key, 0) + 1
             if jobs.get(key, {}).get("status") != "DONE":
                 jobs[key] = value

@@ -90,10 +90,20 @@ python -B campaign.py report --drive
 
 Drive komutlarında pilot kimliği ile hedefi özel işlem ortamında doğrulayın. SUITE_PIN önceden doğrulanmış hedef özetidir. Genel depoya veya günlüklere koymayın. Hedef için RISALE_SYNC_EMAIL ve RISALE_SYNC_FOLDER yoksa hesap ve yerel klasör kaydı, son seçenek olarak tek özel klasör kullanılır. Hedef özeti ve sahiplik uyuşmadan yazma yapılmaz. Özel erişim bağlantısı paylaşımı değiştirmez.
 
-`pause`, `resume` ve `stop` komutları --drive ile sıralı kontrol kayıtları ekler. stop kalıcıdır. İşçi tek süreç kilidi kullanır. Dağıtık kilit yoktur. Ayrı makinelerden eşzamanlı yazma yapmayın. Zamanlayıcı kurulmaz. Durum ve rapor komutları model çalıştırmaz. Belirsiz yazmada tekrar göndermeden önce kayıt yeniden okunur. Aynı adla farklı sürüm bulunursa işlem incelemeye ayrılır.
+`pause`, `resume` ve `stop` komutları --drive ile sıralı kontrol kayıtları ekler. stop kalıcıdır. Varsayılan sentetik işçi tek süreç kilidi kullanır. Ayrı makinelerden eşzamanlı yazma yapmayın. Zamanlayıcı kurulmaz. Durum ve rapor komutları model çalıştırmaz. Belirsiz yazmada tekrar göndermeden önce kayıt yeniden okunur. Aynı adla farklı sürüm bulunursa işlem incelemeye ayrılır.
 
-suite_catalog.closed() şema 1 için kapalı örnektir. validate() alanları ve gate() bağımsız yetki koşullarını denetler. Bu dağıtım yalnız sentetik akış içindir. Sıradan Drive denetim dosyaları yeni hak sağlamaz. Erişilebilir gerçek kayıt, model lisansı ve sürümü, bağımsız kullanıcı onayı, dağıtık tek işçi ve toplam bütçe doğrulanmadan gerçek yürütme yoktur. Kampanya Colab tahsisi yapmaz. Gerçek cihaz, APK ve yayın kapsam dışıdır.
+suite_catalog.closed() şema 1 için kapalı örnektir. validate() alanları ve gate() bağımsız yetki koşullarını denetler. Varsayılan mod synthetic_only olarak kalır. Sıradan Drive denetim dosyaları yeni hak sağlamaz. Erişilebilir gerçek kayıt, model lisansı ve sürümü, bağımsız kullanıcı onayı, dağıtık tek işçi ve toplam bütçe doğrulanmadan gerçek yürütme yoktur. Sentetik akış Colab tahsisi yapmaz. Gerçek cihaz, APK ve yayın kapsam dışıdır.
 
 T01–T08 için zincir ve gruplu akış ayrı yönlerde çalışır. Önceki jobs.collect_predictions yalnız bire bir bağları ters yönde kopyaladığı için yeni değerlendirmede kullanılmaz. A01–A08 yerel yapay kare skorları ve sözcük zamanlarıyla sınanır. M01–M06 aynı sürümlerdeki bağlantıları kullanır. Örnek kodlayıcı model ağırlığı içermez. Eski pilot sonuçları etiket değildir. Bağımsız kalite ölçülene kadar sonuçlar aday kalır.
 
 Durum indeksinde raporların ve deney sürümünün özetleri bulunur. 03 alanında her yöntem ailesinin değişmez çıktısı tutulur. Kontrol sırasında rapor ve çıktı özetleri doğrulanır. Kayıp raporu aynı sürümle yeniden oluşturmak için report kullanın. Onay dizinine yazılmaz. Yerel ZIP denetiminde isteğe bağlı --android sözleşme envanteri çıkarır, arşiv kodunu çalıştırmaz.
+
+### Bağımsız araştırma modu
+
+`campaign.py tick --drive --mode research` yalnızca özel ortamda sağlanan sürüm, nesil, bütçe, UTC bitiş zamanı ve doğrulanmış Drive hedefi ile T4 tahsis edebilir. `status` yalnızca okur. `report` mevcut sonuçları değerlendirip 01 altında yeni bir sürüm yazar. Eski control.json ve raporlar korunur. İşletim için kimlikler ve özel dosya seçicileri depoya konmaz.
+
+Her tahsiste Drive tarafından üretilen tek kullanımlık kimlik yarışın kazananını belirler. Kapanış kaydı doğrulanmamışsa sonraki tahsis durur. Son tamamlanmış modeller ve hata sayıları 03 kayıtlarından alınır. Model başına üç denemeden sonra otomatik seçim durur. Sonraki çağrı için kalıcı zamanlayıcı kurulmaz. T4 tahsis maliyeti ile tekil çıkarım maliyeti ayrı tutulur. PyTorch bellek sayacı CTranslate2'nin yerel bellek tüketimini kapsamaz.
+
+Metin girdisi dört cümlenin üç dildeki karşılıklarıdır. Ses aynı metnin eSpeak çıktısıdır. A07 bu bağımsız metinle sınırlıdır. A08 yalnız düşük güvenli kelimelerde CTC zamanlarını karşılaştırır. M deneyleri mevcut ilk akış yöntemini ve öncelikle Small zamanlarını paylaşır. İnsan değerlendirmesi eksikse doğruluk alanları boş bırakılır.
+
+Özel kaynak katmanı arşivdeki kayıt özetine göre sürümlü karar kabul eder. Yetkili dış kaynaktan gelmeyen kararlar için işlem izni çıkarılmaz. Paketler yalnızca adla eşleşen onaylı özet ve bütünlük kontrolünden sonra taranır. Arşivler çalıştırılmaz. Şu anki Colab yükleyicisi yalnızca bağımsız örnekleri aktarır.

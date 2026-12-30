@@ -148,7 +148,8 @@ def pdf(state, rows, sources):
 def publish(store, commit, write):
     c = directive(commit)
     gen, reserved, seconds, history = balance(store)
-    jobs, attempts = recover(store)
+    audit = []
+    jobs, attempts = recover(store, audit)
     rows, evidence = evaluate(jobs)
     rt = Runtime(colab())
     available = min(rt.cu(), c["cu_limit_total"] - reserved)
@@ -201,7 +202,28 @@ def publish(store, commit, write):
         for k, j in jobs.items()
     }
     errors = [dict(id=k, **v) for k, v in models.items() if v["status"] != "DONE"]
+    incidents = []
+    for i, h in enumerate(history, 1):
+        saved = next((a for a in audit if a["generation"] == i), {})
+        if not saved.get("complete"):
+            incidents.append(
+                {"generation": i, "stage": "session", "error": "INCOMPLETE_CHECKPOINT"}
+            )
+        incidents.extend(dict(x, generation=i) for x in saved.get("failures", []))
+    for k, v in sources.items():
+        if v["http"] != 200 or v.get("status"):
+            incidents.append(
+                {
+                    "id": k,
+                    "stage": "drive",
+                    "http": v["http"],
+                    "reason": v.get("status"),
+                }
+            )
     metrics = {
+        "history": audit,
+        "billing": [{k: v for k, v in h.items() if k != "owner"} for h in history],
+        "vram_note": "torch.cuda.max_memory_allocated excludes CTranslate2 native allocations",
         "experiments": rows,
         "models": models,
         "cu_basis": "estimated shared inference cost once per model",
@@ -227,7 +249,7 @@ def publish(store, commit, write):
         "ilerleme.json": encoded(state),
         "metrics.json": encoded(metrics),
         "hatalar.csv": table(
-            errors, ["id", "stage", "error", "reason", "http", "line"]
+            incidents, ["generation", "id", "stage", "error", "reason", "http", "line"]
         ),
         "engeller.json": encoded(blockers),
         "SON_DURUM.pdf": pdf(state, rows, sources),
