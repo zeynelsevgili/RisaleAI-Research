@@ -70,13 +70,13 @@ def upload(j, name, b):
     )
 
 
-def check_job(c, commit, prior, seconds):
+def check_job(c, commit, prior, seconds, inputs=None):
     require(
         gate(
             c,
             trusted=True,
             revision=commit,
-            inputs=[digest(TEXT)],
+            inputs=[digest(TEXT)] if inputs is None else inputs,
             operations=["inference", "alignment", "cloud"],
             hardware="T4",
             exclusive=True,
@@ -117,6 +117,84 @@ def run(store, commit):
         return "NO_PENDING_MODELS"
     if jobs.get("A03", {}).get("tracks"):
         data["previous"] = jobs["A03"]["tracks"]
+    return _execute(store, commit, c, generation, prior, elapsed, data, speech(), None)
+
+
+def run_passages(store, commit, blob, approval, selection, grant):
+    """Grant must come from a separately authenticated user instruction, never the archive."""
+    from campaign import check_control
+    from research_input import read_passages
+    from research_report import passage_report
+    from research_results import evaluate_passages, passage_plan
+    from research_sources import budget_matches
+
+    require(
+        hashlib.sha256(approval).hexdigest() == os.environ["RS_SHA"], "approval digest"
+    )
+    doc = json.loads(approval)
+    data = read_passages(blob, doc, selection)
+    req, jobs = passage_plan(data, commit)
+    control = directive(commit)
+    require(
+        budget_matches(doc, control) and doc.get("budget_approved") is True, "budget"
+    )
+    require(
+        doc.get("start_requested") is True
+        and doc.get("release") is False
+        and doc.get("training") is False
+        and {"text_alignment", "private_metrics"} <= set(doc["allowed_operations"]),
+        "scope",
+    )
+    require(
+        doc.get("stop_on_first_limit") is True
+        and all(
+            doc.get(k) is False
+            for k in ("renew_automatically", "reset_on_resume", "allow_paid_topup")
+        ),
+        "limits",
+    )
+    ids = sorted(side["identity"] for side in data["sides"].values())
+    require(
+        grant
+        and grant.get("allowed_input_ids") == ids
+        and grant.get("approved_code_revision") == commit
+        and grant.get("cloudTransferAllowed") is True
+        and grant.get("personalLocalUseOnly") is False
+        and grant.get("pilot_cloud_allowed") is True
+        and grant.get("scope") == "private_T01_T08",
+        "WAIT_RIGHTS",
+    )
+    require(
+        os.getenv("RS_GRANT_SHA") == digest(grant)
+        and os.getenv("RS_EXECUTE") == commit,
+        "untrusted",
+    )
+    require(
+        subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=HERE, text=True
+        ).strip()
+        == commit
+        and not subprocess.check_output(["git", "status", "--porcelain"], cwd=HERE),
+        "revision",
+    )
+    flags = check_control(store, "status")
+    require(not flags["stop"] and not flags["pause"], "stopped")
+    generation, prior, elapsed, _ = balance(store)
+    require(
+        generation == grant["generation"] and type(grant["generation"]) is int,
+        "one use",
+    )
+    control["allowed_input_ids"] = ids
+    check_job(control, commit, prior, elapsed, ids)
+    outputs = {}
+    key = _execute(store, commit, control, generation, prior, elapsed, req, {}, outputs)
+    rows = evaluate_passages(data, commit, outputs)
+    closed_run = json.loads(store.read("03", key + "-closed.json"))
+    return passage_report(store, key, data, rows, jobs, closed_run)
+
+
+def _execute(store, commit, c, generation, prior, elapsed, data, pcm, outputs):
+    passage = outputs is not None
     rt = Runtime(colab())
     require(not rt.listing(), "active runtime")
     before, rate = read_retry(rt.usage)
@@ -133,19 +211,20 @@ def run(store, commit):
         - 65
     )
     require(cutoff >= 90, "headroom")
-    pcm = speech()
 
     data["hashes"] = {k: hashlib.sha256(v).hexdigest() for k, v in pcm.items()}
     kernel = (HERE / "research_kernel.py").read_bytes()
     compile(kernel, "research_kernel.py", "exec")
     store.write(
         "01",
-        "research-policy-" + commit[:12] + ".json",
+        ("passage-policy-" + str(generation) + "-" if passage else "research-policy-")
+        + commit[:12]
+        + ".json",
         encoded(
             {
                 "control": c,
                 "source": "explicit_user_instruction",
-                "scope": "independent",
+                "scope": "passage" if passage else "independent",
                 "input_hashes": {
                     k: hashlib.sha256(v).hexdigest() for k, v in pcm.items()
                 },
@@ -154,6 +233,7 @@ def run(store, commit):
         ),
     )
     marker, key = acquire(store, commit, c, generation)
+    prefix = "passage-" + key if passage else key
     start = time.monotonic()
     rate = 0
     charged = 0
@@ -236,6 +316,36 @@ print('STARTED')""",
                         j.req, "/files/content/progress.json", timeout=45
                     ).content
                     result = json.loads(payload)
+                    if passage:
+                        import io
+
+                        import numpy as np
+
+                        for model, record in result["jobs"].items():
+                            if record["status"] != "DONE":
+                                continue
+                            spec = data["models"][model]
+                            ident = spec["vector_id"]
+                            require(
+                                record["vector_id"] == ident
+                                and record["revision"] == spec["revision"]
+                                and record["device"].startswith("cuda"),
+                                "binding",
+                            )
+                            if ident not in outputs:
+                                raw = read_retry(
+                                    j.req,
+                                    "/files/content/" + ident + ".npy",
+                                    timeout=45,
+                                ).content
+                                require(
+                                    hashlib.sha256(raw).hexdigest() == record["sha256"],
+                                    "vector integrity",
+                                )
+                                outputs[ident] = np.load(
+                                    io.BytesIO(raw), allow_pickle=False
+                                )
+                                store.chunks("03", "vectors-" + ident, raw)
                     fingerprint = digest(
                         [result.get("active"), list(result["jobs"]), result["complete"]]
                     )
@@ -248,7 +358,7 @@ print('STARTED')""",
                             "observed": charged,
                             "data": result,
                         }
-                        store.write("03", f"{key}-part-{seq:04}.json", pack(packet))
+                        store.write("03", f"{prefix}-part-{seq:04}.json", pack(packet))
                         recent = time.monotonic()
                         previous = fingerprint
                         print(
@@ -271,7 +381,7 @@ print('STARTED')""",
                         )
                     if result["complete"]:
                         break
-                store.write("03", key + "-result.json", pack(result))
+                store.write("03", prefix + "-result.json", pack(result))
             require(
                 not client.call("list_sessions", parent=name).get("sessions"),
                 "MCP sessions",

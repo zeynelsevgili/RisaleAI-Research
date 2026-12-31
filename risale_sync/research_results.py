@@ -1,5 +1,7 @@
 """Derive experiment evidence only from actual outputs. No label-based choices."""
 
+import functools
+import operator
 from itertools import permutations
 
 import numpy as np
@@ -250,3 +252,152 @@ def evaluate(jobs):
             "cu": None,
         }
     return rows, evidence
+
+
+def passage_plan(data, commit):
+    import re
+
+    from suite_catalog import CFG
+    from suite_text import coordinates
+
+    require(re.fullmatch("[0-9a-f]{40}", commit), "commit")
+    sides = data["sides"]
+    require("tr" in sides and ("en" in sides or "de" in sides), "directions")
+    text = {
+        lang: [coordinates(u["text"])[0] for u in side["units"]]
+        for lang, side in sides.items()
+    }
+    require(
+        all(text.values()) and all(s for lines in text.values() for s in lines),
+        "empty text",
+    )
+    revisions = {
+        "T05": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
+        "T07": "5617a9f61b028005a4858fdac845db406aefb181",
+    }
+    models = {}
+    jobs = {}
+    for key, spec in catalog().items():
+        if not key.startswith("T"):
+            continue
+        base = f"T{(int(key[1:]) - 1) // 2 * 2 + 1:02}"
+        spec.update(reviewScore=CFG["reviewScore"], reviewMargin=CFG["reviewMargin"])
+        spec["revision"] = revisions.get(base, spec["revision"])
+        require(re.fullmatch("[0-9a-f]{40}", spec["revision"]), "unpinned")
+        encoder = {
+            k: spec[k]
+            for k in ("revision", "model", "prefix", "max_tokens", "normalize")
+        }
+        vector = digest(
+            [
+                "passage-v1",
+                commit,
+                data["archive"],
+                [(k, v["identity"], v["edition"]) for k, v in sides.items()],
+                text,
+                encoder,
+            ]
+        )
+        require(
+            base not in models or models[base]["vector_id"] == vector,
+            "encoder mismatch",
+        )
+        models[base] = dict(encoder, vector_id=vector)
+        jobs[key] = {"id": digest([vector, spec]), "spec": spec, "base": base}
+    return {"passage": True, "models": models, "text": text}, jobs
+
+
+def evaluate_passages(data, commit, outputs):
+    import time
+
+    from suite_text import flow
+
+    request, jobs = passage_plan(data, commit)
+    sides = data["sides"]
+    results = {}
+    for key, job in jobs.items():
+        spec = job["spec"]
+        v = request["models"][job["base"]]["vector_id"]
+        if v not in outputs:
+            continue
+        x = np.asarray(outputs[v])
+        require(
+            x.ndim == 2
+            and len(x) == sum(map(len, request["text"].values()))
+            and np.isfinite(x).all()
+            and np.all(np.linalg.norm(x, axis=1) > 0),
+            "vectors",
+        )
+        vectors = {}
+        offset = 0
+        for lang, lines in request["text"].items():
+            vectors[lang] = flow.l2(x[offset : offset + len(lines)])
+            offset += len(lines)
+        cfg = {
+            "band": spec["band"],
+            "strategy": spec["method"],
+            "mergePenalty": spec["penalty"],
+            "reviewMargin": spec["reviewMargin"],
+            "reviewScore": spec["reviewScore"],
+        }
+        for a, b in (("tr", "en"), ("en", "tr"), ("tr", "de"), ("de", "tr")):
+            if a not in vectors or b not in vectors:
+                continue
+            start = time.monotonic()
+            left, right = sides[a], sides[b]
+            groups = []
+
+            def paragraphs(lang, vectors=vectors):
+                ids = {}
+                for i, u in enumerate(sides[lang]["units"]):
+                    ids.setdefault(u["paragraph"], []).append(i)
+                return list(ids.values()), flow.l2(
+                    np.stack([vectors[lang][g].sum(0) for g in ids.values()])
+                )
+
+            lp, px = paragraphs(a)
+            rp, py = paragraphs(b)
+            for i, u, j, w, _ in flow.align(px, py, cfg, spec["threshold"]):
+                l = functools.reduce(operator.iadd, lp[i:u], [])
+                r = functools.reduce(operator.iadd, rp[j:w], [])
+                for (i1, u1, j1, w1), info in flow.bidirectional(
+                    vectors[a][l], vectors[b][r], cfg, spec["threshold"]
+                ):
+                    src, dst = l[i1:u1], r[j1:w1]
+                    kind = (
+                        "gap"
+                        if not src or not dst
+                        else ("1" if len(src) == 1 else "N")
+                        + ":"
+                        + ("1" if len(dst) == 1 else "N")
+                    )
+                    groups.append(
+                        {
+                            "source": src,
+                            "target": dst,
+                            "kind": kind,
+                            "low": bool(info["reasons"]) and kind != "gap",
+                            "score": info["score"],
+                        }
+                    )
+            total = len(left["units"])
+            n = sum(len(g["source"]) for g in groups if g["target"])
+            require(
+                sorted(i for g in groups for i in g["source"]) == list(range(total))
+                and sorted(i for g in groups for i in g["target"])
+                == list(range(len(right["units"]))),
+                "coverage",
+            )
+            results[key + "-" + a + "-" + b] = {
+                "job": digest([job["id"], a, b]),
+                "total": total,
+                "matched": n,
+                "blank": total - n,
+                "coverage": n / total,
+                "low": sum(len(g["source"]) for g in groups if g["low"]),
+                "seconds": time.monotonic() - start,
+                "accuracy": "ÖLÇÜLMEDİ",
+                "ai_agreement": "ÖLÇÜLMEDİ",
+                "groups": groups,
+            }
+    return results

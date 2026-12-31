@@ -1,4 +1,4 @@
-"""Colab entry point. Only explicitly supplied independent examples, no local credentials."""
+"""Colab entry point. Only explicitly supplied inputs, no local credentials."""
 
 import gc
 import hashlib
@@ -145,6 +145,30 @@ def embed(path, params):
         .cuda()
     )
     texts = [params["prefix"] + s for lines in job["text"].values() for s in lines]
+    if job.get("passage"):
+        check(params["revision"] and texts and all(texts), "inputs")
+    batches = []
+    for start in range(0, len(texts), 16):
+        batches.append(pool(tok, model, texts[start : start + 16], params))
+    vectors = np.concatenate(batches)
+    check(np.isfinite(vectors).all(), "nonfinite")
+    if job.get("passage"):
+        target = Path(params["vector_id"] + ".npy")
+        np.save(target, vectors, allow_pickle=False)
+        return {
+            "vector_id": params["vector_id"],
+            "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+            "shape": list(vectors.shape),
+            "device": str(model.device),
+        }
+    return {
+        "vectors": vectors.round(7).tolist(),
+        "shape": list(vectors.shape),
+        "device": str(model.device),
+    }
+
+
+def pool(tok, model, texts, params):
     data = tok(
         texts,
         padding=True,
@@ -162,12 +186,7 @@ def embed(path, params):
             mask = data.attention_mask[:, :, None]
             x = (output.last_hidden_state * mask).sum(1) / mask.sum(1)
         vectors = torch.nn.functional.normalize(x.float(), dim=-1).cpu().numpy()
-    check(np.isfinite(vectors).all(), "nonfinite")
-    return {
-        "vectors": vectors.round(7).tolist(),
-        "shape": list(vectors.shape),
-        "device": str(model.device),
-    }
+    return vectors
 
 
 def transcribe(path, key):
@@ -393,6 +412,13 @@ def execute():
         torch=str(torch.__version__),
         cuda=torch.version.cuda,
     )
+    if job.get("passage"):
+        check(
+            set(job["models"]) <= {"T01", "T03", "T05", "T07"}
+            and "tr" in job["text"]
+            and len(job["text"]) >= 2,
+            "text only",
+        )
     report()
     for key, spec in job["models"].items():
         if key in output_state["jobs"]:

@@ -64,23 +64,58 @@ def approved_hashes(doc, filename):
 
 def budget_matches(doc, control):
     # A match is informational. Only the external directive can grant a budget.
-    if not isinstance(doc, dict) or doc.get("campaign_id", doc.get("campaignId")) != ID:
+    import math
+    from datetime import UTC, datetime
+
+    if not isinstance(doc, dict):
         return False
     body = doc.get("budget", doc)
     if not isinstance(body, dict):
         return False
-    fields = [
-        ("cu_limit_total", "cuLimitTotal"),
-        ("runtime_seconds_total", "runtimeSecondsTotal"),
-        ("expires_at_utc", "expiresAtUtc"),
-    ]
-    for key, alias in fields:
-        values = [body[k] for k in (key, alias) if k in body]
-        if not values or any(type(v) is bool or v != control[key] for v in values):
+
+    def consistent(keys, expected):
+        vals = [o[k] for o in (body, doc) for k in keys if k in o]
+        return bool(vals) and all(type(v) is not bool and v == expected for v in vals)
+
+    if (
+        not consistent(("campaign_id", "campaignId"), ID)
+        or not consistent(("accelerators",), ["T4"])
+        or control.get("accelerators") != ["T4"]
+    ):
+        return False
+    for k, alias, limit in (
+        ("cu_limit_total", "cuLimitTotal", 100),
+        ("runtime_seconds_total", "runtimeSecondsTotal", 144000),
+    ):
+        n = control.get(k)
+        if (
+            type(n) not in (float, int)
+            or not 0 < n <= limit
+            or not math.isfinite(n)
+            or not consistent((k, alias), n)
+        ):
             return False
+    exp = control.get("expires_at_utc")
+    try:
+        if (
+            not isinstance(exp, str)
+            or not exp.endswith("Z")
+            or datetime.fromisoformat(exp) <= datetime.now(UTC)
+        ):
+            return False
+    except ValueError:
+        return False
+    keys = (
+        "max_concurrent_gpu",
+        "maxConcurrentGpu",
+        "max_concurrent_runtimes",
+        "maxConcurrentRuntimes",
+    )
     return (
-        body.get("accelerators") == control["accelerators"]
-        and body.get("max_concurrent_gpu", body.get("maxConcurrentGpu")) == 1
+        consistent(("expires_at_utc", "expiresAtUtc"), exp)
+        and consistent(keys, 1)
+        and all(type(o[k]) is int for o in (body, doc) for k in keys if k in o)
+        and doc.get("budget_approved", True) is True
     )
 
 

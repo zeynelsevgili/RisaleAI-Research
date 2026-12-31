@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 from datetime import UTC, datetime
 
 from baslat import encoded
@@ -262,3 +263,98 @@ def publish(store, commit, write):
         encoded({"version": version, "files": list(files), "state": state}),
     )
     return dict(state, pdf=fid, folder=store.dirs["report"])
+
+
+def passage_report(store, key, data, rows, jobs, closed_run):
+    """Versioned private comparison with reverse links projected onto the Turkish axis."""
+    from baslat import require
+
+    require(closed_run["confirmed"], "open")
+    store.subdir("02", "passage", "passage-" + key)
+    sides = data["sides"]
+    by_tr = {}
+    for name, row in rows.items():
+        method, src, dst = name.split("-")
+        for g in row["groups"]:
+            a, b = g["source"], g["target"]
+            if src != "tr":
+                a, b = b, a
+            for index in a:
+                by_tr.setdefault(index, {}).setdefault(
+                    method + ("-forward" if src == "tr" else "-reverse"), {}
+                )[dst if src == "tr" else src] = b
+
+    def describe(lang, indices):
+        return " | ".join(
+            u["text"] + " " + json.dumps(u["parts"], ensure_ascii=False)
+            for u in [sides[lang]["units"][i] for i in indices]
+        )
+
+    n = len(sides["tr"]["units"])
+    samples = []
+    for i, options in sorted(by_tr.items()):
+        disagree = len({json.dumps(o, sort_keys=True) for o in options.values()}) > 1
+        if disagree or i in (0, n // 2, n - 1):
+            for variant, links in options.items():
+                samples.append(
+                    {
+                        "index": i,
+                        "variant": variant,
+                        "diff": disagree,
+                        "tr": describe("tr", [i]),
+                        "en": describe("en", links.get("en", [])),
+                        "de": describe("de", links.get("de", [])),
+                    }
+                )
+    for lang, side in sides.items():
+        for note in side["notes"]:
+            samples.append(
+                {"variant": "note", lang: note["text"] + json.dumps(note["parts"])}
+            )
+    summary = [
+        dict(row, experiment=k, shared_run=key, shared_cu=closed_run["charge"])
+        for k, row in rows.items()
+    ]
+    files = {
+        "metrics.json": encoded(
+            {
+                "jobs": jobs,
+                "rows": rows,
+                "shared_charge": closed_run["charge"],
+                "source_locations": {
+                    lang: [u["parts"] for u in side["units"]]
+                    for lang, side in sides.items()
+                },
+                "seconds": closed_run["seconds"],
+            }
+        ),
+        "review.csv": table(samples, ["index", "variant", "diff", "tr", "en", "de"]),
+        "directions.csv": table(
+            summary,
+            [
+                "experiment",
+                "total",
+                "matched",
+                "blank",
+                "low",
+                "coverage",
+                "seconds",
+                "accuracy",
+                "ai_agreement",
+                "shared_run",
+                "shared_cu",
+            ],
+        ),
+    }
+    ids = {}
+    for name, payload in list(files.items()):
+        if name == "review.csv" and len(payload) > 1024**2:
+            del files[name]
+            for i in range(0, len(samples), 50):
+                files[f"review-{i // 50:03}.csv"] = table(
+                    samples[i : i + 50], ["index", "variant", "diff", "tr", "en", "de"]
+                )
+    for name, payload in files.items():
+        ids[name] = store.write("passage", name, payload)
+        require(store.read("passage", name) == payload, "readback")
+    return ids
